@@ -1,0 +1,7 @@
+target
+frontend/node_modules
+frontend/dist
+pptx_gen
+.git
+.env
+*.pptx
