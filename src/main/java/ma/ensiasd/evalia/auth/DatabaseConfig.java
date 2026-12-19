@@ -2,6 +2,7 @@ package ma.ensiasd.evalia.auth;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.net.URI;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -37,14 +38,48 @@ public class DatabaseConfig {
             } catch (Exception ignored) {}
         }
 
-        url = System.getenv("DB_URL");
-        if (url == null) url = props.getProperty("DB_URL", "jdbc:postgresql://localhost:5432/evalia");
+        String configuredUrl = System.getenv("DB_URL");
+        if (configuredUrl == null) configuredUrl = props.getProperty("DB_URL");
+        if (configuredUrl == null || configuredUrl.isBlank()) configuredUrl = System.getenv("DATABASE_URL");
+        if (configuredUrl == null || configuredUrl.isBlank()) {
+            configuredUrl = "jdbc:postgresql://localhost:5432/evalia";
+        }
+        URI databaseUri = configuredUrl.startsWith("jdbc:") ? null : URI.create(configuredUrl);
+        url = toJdbcUrl(configuredUrl, databaseUri);
 
         user = System.getenv("DB_USER");
         if (user == null) user = props.getProperty("DB_USER", "postgres");
 
         password = System.getenv("DB_PASSWORD");
         if (password == null) password = props.getProperty("DB_PASSWORD", "");
+
+        if (databaseUri != null && databaseUri.getUserInfo() != null) {
+            String[] credentials = databaseUri.getUserInfo().split(":", 2);
+            if (System.getenv("DB_USER") == null && props.getProperty("DB_USER") == null) {
+                user = credentials[0];
+            }
+            if (System.getenv("DB_PASSWORD") == null && props.getProperty("DB_PASSWORD") == null) {
+                password = credentials.length > 1 ? credentials[1] : "";
+            }
+        }
+    }
+
+    private static String toJdbcUrl(String configuredUrl, URI databaseUri) {
+        if (databaseUri == null) return configuredUrl;
+
+        String scheme = databaseUri.getScheme();
+        if (!"postgres".equalsIgnoreCase(scheme) && !"postgresql".equalsIgnoreCase(scheme)) {
+            throw new IllegalArgumentException("Database URL must use the PostgreSQL scheme");
+        }
+        String authority = databaseUri.getRawAuthority();
+        if (authority == null || databaseUri.getRawPath() == null || databaseUri.getRawPath().length() < 2) {
+            throw new IllegalArgumentException("Database URL must include a PostgreSQL host and database name");
+        }
+        int credentialsEnd = authority.lastIndexOf('@');
+        if (credentialsEnd >= 0) authority = authority.substring(credentialsEnd + 1);
+        String query = databaseUri.getRawQuery();
+        return "jdbc:postgresql://" + authority + databaseUri.getRawPath()
+                + (query == null ? "" : "?" + query);
     }
 
     public static Connection getConnection() throws SQLException {

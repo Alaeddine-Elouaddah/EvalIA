@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: evalia
+    runtime: docker
+    branch: amine
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /evalia/api/ping
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: evalia-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AI_API_KEY
+        sync: false
+
+databases:
+  - name: evalia-db
+    databaseName: evalia
+    user: evalia_app

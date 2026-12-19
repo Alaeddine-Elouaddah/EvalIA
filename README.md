@@ -12,7 +12,7 @@ Plateforme d’évaluation en ligne pour préparer, publier et corriger des QCM.
 | API | Java 21, Jakarta EE 10, JAX-RS, JDBC et JWT dans [evalia](src/main/java/ma/ensiasd/evalia) |
 | Stockage | PostgreSQL 17 et [schéma SQL](schema.sql) |
 | Génération | Extraction PDFBox et appels Gemini côté serveur dans [ai](src/main/java/ma/ensiasd/evalia/ai) |
-| Déploiement | WildFly 41 EE 10, API sous `/evalia/api`, interface à la racine ou via Vite |
+| Déploiement | WildFly 41 EE 10, API sous `/evalia/api`, interface à la racine ou via Vite; [Render](deployment/RENDER.md) |
 
 ## Installation sous Windows
 
