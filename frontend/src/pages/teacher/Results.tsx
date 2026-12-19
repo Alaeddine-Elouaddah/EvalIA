@@ -1,3 +1,6 @@
+import { GradeFiles } from './ExamTools'
+import { gradeAverage } from '../../utils/gradeAverage'
+import { usePageSearch } from '../../utils/usePageSearch'
 import { useMemo, useState } from 'react'
 import { m } from 'framer-motion'
 import { BarChart3, Search } from 'lucide-react'
@@ -18,7 +21,7 @@ const bins = [
 export function Results() {
   const { exams, results } = useTeacherData()
   const [examId, setExamId] = useState('all')
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = usePageSearch()
   const [sortDescending, setSortDescending] = useState(true)
   const relevantResults = useMemo(() => results.filter((result) => examId === 'all' || result.examId === examId), [results, examId])
   const visibleResults = useMemo(() => relevantResults
@@ -34,7 +37,7 @@ export function Results() {
     count: graded.filter((result) => (result.score ?? 0) >= bin.min && (result.score ?? 0) < bin.max).length,
   }))
   const maxCount = Math.max(1, ...distribution.map((item) => item.count))
-  const average = graded.length ? graded.reduce((sum, result) => sum + (result.score ?? 0), 0) / graded.length : null
+  const average = gradeAverage(graded)
 
   return (
     <>
@@ -46,7 +49,7 @@ export function Results() {
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <Card><p className="text-xs font-medium text-muted">Copies corrigées</p><p className="mt-2 text-2xl font-bold text-ink">{graded.length}</p></Card>
         <Card><p className="text-xs font-medium text-muted">Moyenne des notes</p><p className="mt-2 text-2xl font-bold text-ink">{average === null ? '—' : `${average.toFixed(1)}/20`}</p></Card>
-        <Card><p className="text-xs font-medium text-muted">Tentatives non corrigées</p><p className="mt-2 text-2xl font-bold text-ink">{relevantResults.filter((result) => result.status === 'in-progress').length}</p></Card>
+        <Card><p className="text-xs font-medium text-muted">Étudiants ayant rendu une copie</p><p className="mt-2 text-2xl font-bold text-ink">{new Set(relevantResults.map(result => result.studentId)).size}</p></Card>
       </div>
 
       <Card className="mb-6">
@@ -65,7 +68,7 @@ export function Results() {
                   <m.div
                     className="w-full rounded-t-md bg-gradient-to-t from-primary to-sky"
                     initial={{ height: 0 }}
-                    animate={{ height: `${Math.max(4, item.count / maxCount * 100)}%` }}
+                    animate={{ height: `${item.count ? Math.max(4, item.count / maxCount * 100) : 0}%` }}
                     transition={{ duration: 0.55, delay: 0.08 }}
                   />
                 </div>
@@ -79,9 +82,10 @@ export function Results() {
       <Card>
         <div className="grid gap-3 md:grid-cols-[minmax(220px,1fr)_minmax(240px,0.8fr)]">
           <Input label="Rechercher" placeholder="Nom d’étudiant ou examen…" value={search} onChange={(event) => setSearch(event.target.value)} leadingIcon={<Search className="h-4 w-4" />} />
-          <SelectField id="result-exam" label="Examen" value={examId} onChange={setExamId} options={[{ value: 'all', label: 'Tous les examens' }, ...exams.map((exam) => ({ value: exam.id, label: exam.title }))]} />
+          <SelectField id="result-exam" label="Examen" value={examId} onChange={setExamId} options={[{ value: 'all', label: 'Tous les examens' }, ...[...new Map([...results.map(r => [r.examId, r.examTitle + ' (archivé)'] as const), ...exams.map(e => [e.id, e.title] as const)])].map(([value, label]) => ({ value, label }))]} />
         </div>
         <div className="mt-4 flex items-center justify-between text-xs text-muted"><span>{visibleResults.length} résultat{visibleResults.length > 1 ? 's' : ''}</span><button type="button" onClick={() => setSortDescending((value) => !value)} className="font-semibold text-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">Trier la note {sortDescending ? 'décroissante' : 'croissante'}</button></div>
+        <GradeFiles results={visibleResults} />
         {visibleResults.length === 0 ? (
           <div className="mt-4"><EmptyState icon={BarChart3} title="Aucun résultat disponible" description="Les résultats apparaîtront ici lorsque des étudiants auront passé un examen." /></div>
         ) : (
@@ -99,7 +103,7 @@ export function Results() {
                   >
                     <td className="py-4 pr-4"><span className="block text-sm font-semibold text-ink">{result.studentName}</span><span className="text-xs text-muted">{result.studentEmail}</span></td>
                     <td className="max-w-[240px] truncate px-3 py-4 text-sm text-muted">{result.examTitle}</td>
-                    <td className="px-3 py-4 text-sm font-bold text-ink">{result.score === null ? '—' : `${result.score}/20`}</td>
+                    <td className="px-3 py-4 text-sm font-bold text-ink">{result.score === null ? '—' : `${Number(result.score.toFixed(2))}/20`}</td>
                     <td className="px-3 py-4"><Badge status={result.status} /></td>
                     <td className="px-3 py-4 text-xs text-muted">{result.submittedAt ? new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(result.submittedAt)) : '—'}</td>
                   </m.tr>

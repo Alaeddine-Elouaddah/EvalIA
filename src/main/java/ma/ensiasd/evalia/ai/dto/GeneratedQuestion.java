@@ -6,6 +6,7 @@ public class GeneratedQuestion {
     public String question;
     public List<String> options;
     public int correctIndex;
+    public List<Integer> correctIndices;
     public String explanation;
 
     public GeneratedQuestion() {}

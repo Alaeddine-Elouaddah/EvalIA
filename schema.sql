@@ -70,3 +70,29 @@ CREATE TABLE IF NOT EXISTS exam_attempts (
 
 CREATE INDEX IF NOT EXISTS idx_exam_attempts_exam_student ON exam_attempts(exam_id, student_id);
 CREATE INDEX IF NOT EXISTS idx_exam_attempts_submitted_at ON exam_attempts(submitted_at);
+
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS exam_sessions (
+    exam_id BIGINT REFERENCES exams(id) ON DELETE CASCADE,
+    student_id BIGINT REFERENCES evalia_users(id) ON DELETE CASCADE,
+    session_id UUID NOT NULL,
+    deadline TIMESTAMPTZ,
+    completed BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (exam_id, student_id)
+);
+
+CREATE TABLE IF NOT EXISTS teacher_programs (
+    teacher_id BIGINT NOT NULL REFERENCES evalia_users(id) ON DELETE CASCADE,
+    student_id BIGINT NOT NULL REFERENCES evalia_users(id) ON DELETE CASCADE,
+    program_id VARCHAR(40) NOT NULL,
+    PRIMARY KEY (teacher_id, student_id)
+);
+
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS closes_at timestamp;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS publish_at timestamp;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS max_attempts integer;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS shuffle_options boolean NOT NULL DEFAULT FALSE;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS auto_submit boolean NOT NULL DEFAULT FALSE;
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS saved_correct integer DEFAULT 0;
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS saved_score numeric DEFAULT 0;
+ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS saved_answers text;

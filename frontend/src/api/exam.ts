@@ -80,12 +80,20 @@ export function fetchAvailableExams(): Promise<ExamSummary[]> {
   return requestJson('/evalia/api/exams/available')
 }
 
-export function fetchStudentExam(examId: number): Promise<ExamDTO> {
-  return requestJson(`/evalia/api/exams/${examId}/student`)
+export function fetchStudentExam(examId: number, code = ""): Promise<ExamDTO> {
+  return requestJson(`/evalia/api/exams/${examId}/start`, "POST", { code })
 }
 
-export function submitExamAttempt(examId: number, answers: number[][]): Promise<ExamAttemptDTO> {
-  return requestJson(`/evalia/api/exams/${examId}/attempts`, 'POST', { answers })
+export function previewStudentExam(id: number): Promise<ExamDTO> {
+  return requestJson('/evalia/api/exams/' + id + '/student')
+}
+
+export function saveProgress(id: number, sessionId: string, answers: number[][]) {
+  return requestJson('/evalia/api/exams/' + id + '/progress', 'PUT', { sessionId, answers })
+}
+
+export function submitExamAttempt(examId: number, answers: number[][], sessionId?: string): Promise<ExamAttemptDTO> {
+  return requestJson(`/evalia/api/exams/${examId}/attempts`, 'POST', { answers, sessionId })
 }
 
 export function fetchMyAttempts(): Promise<ExamAttemptDTO[]> {
@@ -128,3 +136,18 @@ export function regenerateExamCode(examId: number): Promise<{ accessCode: string
 export function setExamAccess(examId: number, enabled: boolean): Promise<{ accessEnabled: boolean }> {
   return requestJson(`/evalia/api/exams/${examId}/access`, 'PATCH', { enabled })
 }
+
+export interface Statistics {
+  exams: number
+  students: number
+  average: string
+  active: number
+  copies: number
+}
+
+export const fetchStatistics = () => requestJson<Statistics>('/evalia/api/exams/statistics')
+
+export interface Assignment { email: string; program: string }
+
+export const fetchAssignments = () => requestJson<Assignment[]>('/evalia/api/exams/programs')
+export const saveAssignment = (data: Assignment) => requestJson<Assignment[]>('/evalia/api/exams/programs', 'PUT', data)

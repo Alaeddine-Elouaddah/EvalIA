@@ -10,12 +10,16 @@ import java.util.Date;
 
 public class JwtUtil {
 
-    private static final String DEFAULT_SECRET = "EvalIA-Super-Secret-Key-Must-Be-At-Least-256-Bits-Long-123456";
-    private static final String SECRET = System.getenv().getOrDefault("JWT_SECRET", DEFAULT_SECRET);
-    private static final long EXPIRATION_TIME_MS = 24 * 60 * 60 * 1000L; // 24 hours
+    private static final SecretKey SIGNING_KEY = loadSigningKey();
+    private static final long EXPIRATION_TIME_MS = 24 * 60 * 60 * 1000L;
 
-    private static SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
+    private static SecretKey loadSigningKey() {
+        String secret = System.getenv("JWT_SECRET");
+        if (secret == null || secret.isBlank()) {
+            System.err.println("JWT_SECRET absent. Les sessions expireront au redéploiement.");
+            return Jwts.SIG.HS256.key().build();
+        }
+        return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 
     public static String generateToken(Long userId, String email, String name, String role) {
@@ -29,13 +33,13 @@ public class JwtUtil {
                 .claim("role", role)
                 .issuedAt(now)
                 .expiration(expiryDate)
-                .signWith(getSigningKey())
+                .signWith(SIGNING_KEY)
                 .compact();
     }
 
     public static Claims validateToken(String token) {
         return Jwts.parser()
-                .verifyWith(getSigningKey())
+                .verifyWith(SIGNING_KEY)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();

@@ -35,12 +35,17 @@ export interface TeacherExam {
   accessCode?: string
   accessEnabled?: boolean
   questions: TeacherQuestion[]
+  closesAt?: string
+  publishAt?: string
+  autoSubmit?: boolean
+  shuffleOptions?: boolean
+  maxAttempts?: number
   revealResults?: boolean
   randomizeQuestions?: boolean
   accessMode?: 'code' | 'direct'
 }
 
-export interface MockStudent {
+export interface TeacherStudent {
   id: string
   name: string
   email: string
@@ -50,7 +55,7 @@ export interface MockStudent {
 
 export type ResultStatus = 'graded' | 'in-progress' | 'missing'
 
-export interface MockResult {
+export interface TeacherResult {
   id: string
   studentId: string
   studentName: string

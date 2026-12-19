@@ -1,3 +1,5 @@
+import { usePageSearch } from '../../utils/usePageSearch'
+import { useNavigate } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import { BookOpenCheck, Search } from 'lucide-react'
 import { useTeacherData } from '../../data/useTeacherData'
@@ -8,8 +10,9 @@ import { Input } from '../../components/ui/Input'
 import { PageHeader } from './shared'
 
 export function Questions() {
-  const { questionBank } = useTeacherData()
-  const [search, setSearch] = useState('')
+  const navigate = useNavigate()
+  const { questionBank, setPendingQuestions } = useTeacherData()
+  const [search, setSearch] = usePageSearch()
   const [subject, setSubject] = useState('all')
   const subjects = [...new Set(questionBank.map((question) => question.subject))]
   const visible = useMemo(() => questionBank.filter((question) => {
@@ -22,7 +25,7 @@ export function Questions() {
       <PageHeader
         eyebrow="Ressources pédagogiques"
         title="Banque de questions"
-        description="Retrouvez les questions de démonstration classées par matière et par niveau."
+        description="Réutilisez les questions de vos examens et brouillons enregistrés."
       />
       <Card>
         <div className="grid gap-3 md:grid-cols-[minmax(240px,1fr)_240px]">
@@ -48,6 +51,10 @@ export function Questions() {
                   <span className="text-xs text-muted">· {question.level}</span>
                 </div>
                 <h2 className="mt-3 text-sm font-semibold leading-6 text-ink">{question.text}</h2>
+                <button type="button" className="mt-2 text-sm font-semibold text-primary" onClick={() => {
+                  setPendingQuestions([{ ...question, id: crypto.randomUUID() }])
+                  navigate('/teacher/exams/create?from=bank')
+                }}>Réutiliser cette question</button>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   {question.options.map((option) => (
                     <div key={option.id} className={`rounded-lg border px-3 py-2 text-xs ${option.isCorrect ? 'border-success-line bg-success-soft font-medium text-success' : 'border-line text-muted'}`}>

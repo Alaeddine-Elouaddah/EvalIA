@@ -61,8 +61,8 @@ public class ExamResource {
     @GET
     @Path("/available")
     public Response getAvailableExams(@HeaderParam(HttpHeaders.AUTHORIZATION) String authHeader) {
-        authenticateStudent(authHeader);
-        return Response.ok(examRepository.findAvailableExams()).build();
+        Long studentId = authenticateStudent(authHeader).get("userId", Long.class);
+        return Response.ok(examRepository.findAvailableExams(studentId)).build();
     }
 
     @GET
@@ -71,6 +71,34 @@ public class ExamResource {
         Claims claims = authenticateStudent(authHeader);
         Long studentId = claims.get("userId", Long.class);
         return Response.ok(examRepository.findStudentAttempts(studentId)).build();
+    }
+
+    private static final Set<String> PROGRAMS = Set.of("prep-year-1", "prep-year-2", "eng-sbdia",
+            "eng-sitcn", "eng-il", "eng-mgsi", "eng-deis", "master-data-ai", "master-cyber");
+
+    @GET
+    @Path("/statistics")
+    public Response statistics(@HeaderParam(HttpHeaders.AUTHORIZATION) String auth) {
+        return Response.ok(examRepository.statistics(authenticateTeacher(auth).get("userId", Long.class))).build();
+    }
+
+    @GET
+    @Path("/programs")
+    public Response programs(@HeaderParam(HttpHeaders.AUTHORIZATION) String auth) {
+        return Response.ok(examRepository.programs(authenticateTeacher(auth).get("userId", Long.class))).build();
+    }
+
+    @PUT
+    @Path("/programs")
+    public Response assign(@HeaderParam(HttpHeaders.AUTHORIZATION) String auth, Map<String,String> body) {
+        Long teacher = authenticateTeacher(auth).get("userId", Long.class);
+        if (body == null || body.get("email") == null || body.get("program") == null)
+            return badRequest("Adresse et filière requises");
+        String program = body.get("program");
+        if (!program.isEmpty() && !PROGRAMS.contains(program)) return badRequest("Filière inconnue");
+        if (!examRepository.assign(teacher, body.get("email").strip().toLowerCase(java.util.Locale.ROOT), program))
+            return notFound("Compte étudiant ou affectation introuvable");
+        return programs(auth);
     }
 
     @GET
@@ -94,21 +122,10 @@ public class ExamResource {
     public Response getExamForStudent(
             @HeaderParam(HttpHeaders.AUTHORIZATION) String authHeader,
             @PathParam("id") Long id) {
-        authenticateStudent(authHeader);
-        Optional<Exam> examOpt = examRepository.findById(id);
-        if (examOpt.isEmpty()) {
-            return Response.status(Response.Status.NOT_FOUND)
-                    .entity(Map.of("error", "Examen introuvable"))
-                    .build();
-        }
-        Exam exam = examOpt.get();
-        exam.getQuestions().forEach(question -> {
-            question.setExplanation(null);
-            question.getOptions().forEach(option -> option.setCorrect(false));
-        });
-        // Un étudiant ne doit jamais recevoir le code d'accès de l'examen.
-        exam.setAccessCode(null);
-        return Response.ok(exam).build();
+        Long studentId = authenticateStudent(authHeader).get("userId", Long.class);
+        if (!examRepository.allowed(id, studentId)) return notFound("Examen indisponible");
+        return examRepository.findById(id).filter(x -> "direct".equals(x.getAccessMode()))
+                .map(this::preview).orElseGet(() -> notFound("Examen indisponible"));
     }
 
     @GET
@@ -116,26 +133,69 @@ public class ExamResource {
     public Response getExamByCode(
             @HeaderParam(HttpHeaders.AUTHORIZATION) String authHeader,
             @PathParam("code") String code) {
-        authenticateStudent(authHeader);
-        Optional<Exam> examOpt = examRepository.findByAccessCode(code);
+        Long studentId = authenticateStudent(authHeader).get("userId", Long.class);
+        Optional<Exam> examOpt = examRepository.findByAccessCode(code)
+                .filter(exam -> examRepository.allowed(exam.getId(), studentId));
         if (examOpt.isEmpty()) {
             return Response.status(Response.Status.NOT_FOUND)
                     .entity(Map.of("error", "Code invalide ou examen introuvable"))
                     .build();
         }
-        Exam exam = examOpt.get();
-        if (!Boolean.TRUE.equals(exam.getAccessEnabled())) {
-            return Response.status(Response.Status.FORBIDDEN)
-                    .entity(Map.of("error", "L'accès à cet examen a été désactivé par le professeur."))
-                    .build();
+        return preview(examOpt.get());
+    }
+
+    private Response preview(Exam exam) {
+        if ((exam.getClosesAt() != null && !java.time.LocalDateTime.parse(exam.getClosesAt()).isAfter(now()))
+                || !Boolean.TRUE.equals(exam.getAccessEnabled()) || !"published".equals(exam.getStatus())
+                || (exam.getOpensAt() != null && java.time.LocalDateTime.parse(exam.getOpensAt())
+                    .isAfter(java.time.LocalDateTime.now(java.time.ZoneId.of("Africa/Casablanca"))))) {
+            return Response.status(403).entity(Map.of("error", "Examen fermé ou pas encore ouvert")).build();
         }
-        // Masquer les réponses correctes et le code d'accès côté étudiant.
+        int count = exam.getQuestions().size();
+        return Response.ok(Map.of("id", exam.getId(), "title", exam.getTitle(), "questions", List.of(),
+                "questionCount", count, "durationMinutes", exam.getDurationMinutes() == null ? 0 : exam.getDurationMinutes(),
+                "teacherName", java.util.Objects.toString(exam.getTeacherName(), ""),
+                "language", java.util.Objects.toString(exam.getLanguage(), "fr"),
+                "targets", exam.getTargets() == null ? List.of() : exam.getTargets())).build();
+    }
+
+    @POST
+    @Path("/{id}/start")
+    public Response start(@HeaderParam(HttpHeaders.AUTHORIZATION) String authHeader, @PathParam("id") Long id,
+                          Map<String, String> body) {
+        Long student = authenticateStudent(authHeader).get("userId", Long.class);
+        String code = body == null ? "" : java.util.Objects.toString(body.get("code"), "").trim().toUpperCase();
+        Optional<Exam> found;
+        try {
+            found = examRepository.start(id, student, code);
+        } catch (ExamRepository.AttemptLimitReached limit) {
+            return Response.status(403).entity(Map.of("error",
+                    "Nombre maximal de tentatives atteint. Consultez votre historique dans Examens.")).build();
+        }
+        if (found.isEmpty()) return Response.status(403).entity(Map.of("error", "Examen indisponible")).build();
+        Exam exam = found.get();
+        if (exam.getRemainingSeconds() != null && exam.getRemainingSeconds() <= 0)
+            return Response.status(410).entity(Map.of("error", "Temps écoulé")).build();
         exam.getQuestions().forEach(question -> {
             question.setExplanation(null);
             question.getOptions().forEach(option -> option.setCorrect(false));
         });
         exam.setAccessCode(null);
-        return Response.ok(exam).build();
+        orderQuestions(exam, exam.getSessionId());
+        return Response.ok(exam).header("Cache-Control", "no-store").build();
+    }
+
+    private static java.time.LocalDateTime now() {
+        return java.time.LocalDateTime.now(java.time.ZoneId.of("Africa/Casablanca"));
+    }
+
+    private void orderQuestions(Exam exam, String sessionId) {
+        if (exam.getShuffleOptions()) {
+            java.util.Random random = new java.util.Random(sessionId.hashCode() ^ 0x57AC);
+            for (ExamQuestion q : exam.getQuestions()) java.util.Collections.shuffle(q.getOptions(), random);
+        }
+        if (Boolean.TRUE.equals(exam.getRandomizeQuestions()))
+            java.util.Collections.shuffle(exam.getQuestions(), new java.util.Random(sessionId.hashCode()));
     }
 
     @POST
@@ -144,6 +204,17 @@ public class ExamResource {
             @HeaderParam(HttpHeaders.AUTHORIZATION) String authHeader,
             @PathParam("id") Long id,
             ExamAttemptRequest request) {
+        return assess(authHeader, id, request, false);
+    }
+
+    @PUT
+    @Path("/{id}/progress")
+    public Response progress(@HeaderParam(HttpHeaders.AUTHORIZATION) String authHeader,
+                             @PathParam("id") Long id, ExamAttemptRequest request) {
+        return assess(authHeader, id, request, true);
+    }
+
+    private Response assess(String authHeader, Long id, ExamAttemptRequest request, boolean partial) {
         Claims claims = authenticateStudent(authHeader);
         Optional<Exam> examOpt = examRepository.findById(id);
         if (examOpt.isEmpty()) {
@@ -153,6 +224,8 @@ public class ExamResource {
         }
 
         Exam exam = examOpt.get();
+        if (request == null || request.getSessionId() == null) return badRequest("Session requise");
+        orderQuestions(exam, request.getSessionId());
         List<ExamQuestion> questions = exam.getQuestions();
         if (questions.isEmpty()) {
             return Response.status(Response.Status.BAD_REQUEST)
@@ -167,9 +240,14 @@ public class ExamResource {
         }
 
         int correctCount = 0;
+        long earned = 0;
+        long possible = 0;
         for (int questionIndex = 0; questionIndex < questions.size(); questionIndex++) {
             ExamQuestion question = questions.get(questionIndex);
+            long weight = Math.round(question.getPoints() * 10);
+            possible += weight;
             List<Integer> selected = answers.get(questionIndex);
+            if (partial && selected != null && selected.isEmpty()) continue;
             if (selected == null || selected.isEmpty()
                     || selected.stream().anyMatch(optionIndex ->
                             optionIndex == null || optionIndex < 0 || optionIndex >= question.getOptions().size())
@@ -188,12 +266,20 @@ public class ExamResource {
             }
             if (!correct.isEmpty() && correct.size() == selected.size() && correct.containsAll(selected)) {
                 correctCount++;
+                earned += weight;
             }
         }
 
         int totalQuestions = questions.size();
-        double score = Math.round(correctCount * 10000.0 / totalQuestions) / 100.0;
+        if (possible <= 0) return badRequest("Barème invalide");
+        double score = Math.round(earned * 10000.0 / possible) / 100.0;
+        if (partial) {
+            boolean saved = examRepository.progress(id, claims.get("userId", Long.class),
+                    request.getSessionId(), correctCount, score, answers.toString());
+            return saved ? Response.ok(Map.of("saved", true)).build() : Response.status(409).build();
+        }
         ExamAttemptDTO result = examRepository.createAttempt(
+                request.getSessionId(),
                 id,
                 claims.get("userId", Long.class),
                 claims.get("name", String.class),
@@ -203,6 +289,10 @@ public class ExamResource {
                 score,
                 exam.getTitle()
         );
+        if (result == null) return Response.status(409)
+                .entity(Map.of("error", "Session terminée, expirée ou indisponible")).build();
+        if (!Boolean.TRUE.equals(exam.getRevealResults()) ||
+                (exam.getPublishAt() != null && java.time.LocalDateTime.parse(exam.getPublishAt()).isAfter(now()))) result.hidden();
         return Response.status(Response.Status.CREATED).entity(result).build();
     }
 
@@ -225,7 +315,7 @@ public class ExamResource {
             return Response.status(Response.Status.CREATED).entity(created).build();
         } catch (Exception e) {
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
-                    .entity(Map.of("error", e.getMessage()))
+                    .entity(Map.of("error", "Opération impossible sur cet examen"))
                     .build();
         }
     }
@@ -267,16 +357,16 @@ public class ExamResource {
             status = examRepository.updateExam(exam);
         } catch (Exception e) {
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
-                    .entity(Map.of("error", e.getMessage()))
+                    .entity(Map.of("error", "Opération impossible sur cet examen"))
                     .build();
         }
 
         return switch (status) {
             case NOT_FOUND -> notFound("Examen introuvable ou non autorisé");
             case LOCKED_BY_ATTEMPTS -> Response.status(Response.Status.CONFLICT)
-                    .entity(Map.of("error", "Cet examen possède déjà des tentatives : il ne peut plus être modifié"))
+                    .entity(Map.of("error", "Une tentative est en cours ou enregistrée. Dupliquez cet examen pour le modifier."))
                     .build();
-            case UPDATED -> Response.ok(exam).build();
+            case UPDATED -> Response.ok(examRepository.findById(id).orElse(exam)).build();
         };
     }
 
@@ -294,7 +384,7 @@ public class ExamResource {
         if (code.isEmpty()) {
             return notFound("Examen introuvable ou non autorisé");
         }
-        return Response.ok(Map.of("accessCode", code.get(), "accessEnabled", true)).build();
+        return Response.ok(Map.of("accessCode", code.get(), "accessEnabled", examRepository.findById(id).map(Exam::getAccessEnabled).orElse(false))).build();
     }
 
     /** Active / désactive l'accès à un examen. */
@@ -359,7 +449,7 @@ public class ExamResource {
                     .entity(Map.of("error", "Examen introuvable ou non autorisé"))
                     .build();
         }
-        return Response.ok(Map.of("message", "Examen supprimé avec succès")).build();
+        return Response.ok(Map.of("message", "Examen archivé avec succès")).build();
     }
 
     // ------------------------------------------------------------------
@@ -379,13 +469,17 @@ public class ExamResource {
         // Validate each question
         for (int i = 0; i < exam.getQuestions().size(); i++) {
             ExamQuestion q = exam.getQuestions().get(i);
-            if (q.getQuestion() == null || q.getQuestion().trim().isEmpty()) {
+            if (q == null || q.getQuestion() == null || q.getQuestion().trim().isEmpty()) {
                 return "La question n°" + (i + 1) + " n'a pas de texte";
             }
             if (q.getOptions() == null || q.getOptions().size() < 2) {
                 return "La question n°" + (i + 1) + " doit avoir au moins 2 options";
             }
 
+            if (!"SINGLE".equals(q.getQuestionType()) && !"MULTIPLE".equals(q.getQuestionType()))
+                return "Type de question invalide";
+            if (q.getOptions().stream().anyMatch(o -> o == null || o.getOptionText() == null || o.getOptionText().isBlank()))
+                return "Option vide";
             long correctCount = q.getOptions().stream().filter(QuestionOption::isCorrect).count();
             if (correctCount == 0) {
                 return "La question n°" + (i + 1) + " doit avoir au moins une réponse correcte";
@@ -396,8 +490,9 @@ public class ExamResource {
                 return "La question n°" + (i + 1) + " est à choix unique mais possède plusieurs réponses correctes";
             }
 
-            if (q.getPoints() < 0) {
-                return "Le barème de la question n°" + (i + 1) + " ne peut pas être négatif";
+            if (!Double.isFinite(q.getPoints()) || q.getPoints() <= 0 || q.getPoints() > 999.9
+                    || Math.rint(q.getPoints() * 10) != q.getPoints() * 10) {
+                return "Barème positif avec une décimale maximum requis";
             }
         }
 
@@ -406,6 +501,31 @@ public class ExamResource {
 
     /** Valide les métadonnées produit (Phase 1). */
     private String validateMetadata(Exam exam) {
+        if (exam.getTargets() != null && exam.getTargets().stream().anyMatch(id -> id == null || !PROGRAMS.contains(id)))
+            return "Filière inconnue";
+        if (exam.getTitle().length() > 200 || (exam.getSubject() != null && exam.getSubject().length() > 120))
+            return "Titre ou matière trop long";
+        if (exam.getAccessMode() != null && !Set.of("code", "direct").contains(exam.getAccessMode()))
+            return "Mode d’accès invalide";
+        if (exam.getAutoSubmit() && exam.getDurationMinutes() == null && exam.getClosesAt() == null)
+            return "Choisissez une durée ou une fermeture pour la remise automatique";
+        if (exam.getMaxAttempts() != null && (exam.getMaxAttempts() < 1 || exam.getMaxAttempts() > 100))
+            return "Le nombre de tentatives doit être compris entre 1 et 100";
+        try {
+            if (exam.getClosesAt() != null) {
+                var close = java.time.LocalDateTime.parse(exam.getClosesAt());
+                if (exam.getOpensAt() != null && !exam.getOpensAt().isBlank()
+                        && !close.withSecond(0).withNano(0).isAfter(java.time.LocalDateTime.parse(exam.getOpensAt())))
+                    return "La fermeture doit suivre l’ouverture";
+                exam.setClosesAt(close.withSecond(0).withNano(0).toString());
+            }
+            if (exam.getPublishAt() != null)
+                exam.setPublishAt(java.time.LocalDateTime.parse(exam.getPublishAt()).withSecond(0).withNano(0).toString());
+        } catch (java.time.DateTimeException ex) { return "Date ou heure incorrecte"; }
+        if (exam.getOpensAt() != null && !exam.getOpensAt().isBlank()) {
+            try { java.time.LocalDateTime.parse(exam.getOpensAt()); }
+            catch (java.time.DateTimeException invalid) { return "Date d’ouverture invalide"; }
+        }
         if (exam.getStatus() != null && !exam.getStatus().isBlank()
                 && !Set.of("draft", "published", "finished").contains(exam.getStatus().trim().toLowerCase())) {
             return "Statut d'examen invalide (attendu : draft, published ou finished)";
@@ -418,8 +538,8 @@ public class ExamResource {
                 && !Set.of("manual", "ai").contains(exam.getMode().trim().toLowerCase())) {
             return "Mode de création invalide (attendu : manual ou ai)";
         }
-        if (exam.getDurationMinutes() != null && exam.getDurationMinutes() <= 0) {
-            return "La durée de l'examen doit être positive";
+        if (exam.getDurationMinutes() != null && (exam.getDurationMinutes() <= 0 || exam.getDurationMinutes() > 300)) {
+            return "Durée attendue entre 1 et 300 minutes";
         }
         if (exam.getAccessCode() != null && !exam.getAccessCode().isBlank()
                 && !exam.getAccessCode().trim().toUpperCase().matches("[A-Z0-9]{4,6}")) {

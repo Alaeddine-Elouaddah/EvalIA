@@ -120,13 +120,14 @@ public class AuthResource {
 
         String name = req.getName().trim();
         String email = req.getEmail().trim().toLowerCase();
-        if (name.length() > 100 || email.length() > 150 || !email.contains("@")) {
+        if (name.isBlank() || name.length() > 100 || email.length() > 150 || !validEmail(email)) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity(Map.of("error", "Nom ou adresse email invalide"))
                     .build();
         }
         String newPassword = req.getNewPassword();
-        if (newPassword != null && !newPassword.isEmpty() && newPassword.length() < 6) {
+        if (newPassword != null && !newPassword.isEmpty() && (newPassword.isBlank() || newPassword.length() < 6
+                || newPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity(Map.of("error", "Le nouveau mot de passe doit contenir au moins 6 caractères"))
                     .build();
@@ -183,6 +184,11 @@ public class AuthResource {
         }
     }
 
+    private static boolean validEmail(String email) {
+        return email.length() <= 150 && !email.contains("..")
+                && email.matches("^[^@\\s.][^@\\s]*+(?<!\\.)@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}$");
+    }
+
     @POST
     @Path("/register")
     public Response register(RegisterRequest req) {
@@ -193,12 +199,16 @@ public class AuthResource {
         }
 
         String email = req.getEmail().trim().toLowerCase();
-        if (!email.contains("@")) {
+        if (!validEmail(email)) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity(Map.of("error", "Format d'adresse email invalide"))
                     .build();
         }
 
+        if (req.getName().isBlank() || req.getName().trim().length() > 100 || req.getPassword().isBlank()
+                || req.getPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            return Response.status(400).entity(Map.of("error", "Nom ou mot de passe invalide")).build();
+        }
         if (req.getPassword().length() < 6) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity(Map.of("error", "Le mot de passe doit contenir au moins 6 caractères"))
@@ -212,7 +222,7 @@ public class AuthResource {
                         .build();
             }
 
-            User created = userRepository.createUser(req.getName(), email, req.getPassword(), "STUDENT");
+            User created = userRepository.createUser(req.getName().trim(), email, req.getPassword(), "STUDENT");
             String token = JwtUtil.generateToken(created.getId(), created.getEmail(), created.getName(), created.getRole());
 
             return Response.status(Response.Status.CREATED)
@@ -220,7 +230,7 @@ public class AuthResource {
                     .build();
         } catch (Exception e) {
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
-                    .entity(Map.of("error", "Erreur lors de l'enregistrement: " + e.getMessage()))
+                    .entity(Map.of("error", "Erreur lors de l'enregistrement"))
                     .build();
         }
     }
@@ -255,7 +265,7 @@ public class AuthResource {
             return Response.ok(new AuthResponse(token, user.getId(), user.getName(), user.getEmail(), user.getRole())).build();
         } catch (Exception e) {
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
-                    .entity(Map.of("error", "Erreur serveur: " + e.getMessage()))
+                    .entity(Map.of("error", "Erreur serveur"))
                     .build();
         }
     }

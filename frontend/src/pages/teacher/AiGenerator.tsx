@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowRight, FileUp, LoaderCircle, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { generateQcm } from '../../api/qcm'
 import { useTeacherData } from '../../data/useTeacherData'
-import { ENGLISH_PROGRAM_ID, programGroups } from '../../data/programs.js'
+import { ENGLISH_PROGRAM_ID, getProgram, programGroups } from '../../data/programs.js'
 import type { GeneratedQuestion } from '../../types'
 import type { ExamLanguage, TeacherQuestion, TeacherQuestionType } from '../../types/teacher'
 import { Badge } from '../../components/ui/Badge'
@@ -42,7 +42,7 @@ function toTeacherQuestion(
     options: generated.options.map((text, optionIndex) => ({
       id: `${questionId}-${optionIndex}`,
       text,
-      isCorrect: optionIndex === generated.correctIndex,
+      isCorrect: generated.correctIndices?.includes(optionIndex) ?? (optionIndex === generated.correctIndex),
     })),
     explanation: generated.explanation ?? '',
   }
@@ -67,7 +67,7 @@ export function AiGenerator() {
   const deisSelected = targetIds.includes(ENGLISH_PROGRAM_ID)
   const [file, setFile] = useState<File | null>(null)
   const [subject, setSubject] = useState(searchParams.get('subject') ?? '')
-  const [level, setLevel] = useState(levels[0])
+  const [level, setLevel] = useState(getProgram(targetIds[0])?.label ?? levels[0])
   const [count, setCount] = useState('5')
   const [difficulty, setDifficulty] = useState('medium')
   const [responseType, setResponseType] = useState<TeacherQuestionType>('single')
@@ -97,6 +97,10 @@ export function AiGenerator() {
   }
 
   async function generate() {
+    if (subject.trim().length > 120) {
+      setError('La matière est limitée à 120 caractères.')
+      return
+    }
     if (!file) {
       setError('Ajoutez un fichier PDF avant de lancer la génération.')
       return
@@ -111,7 +115,7 @@ export function AiGenerator() {
     setLoading(true)
     setError('')
     try {
-      const generated = await generateQcm(file, numberOfQuestions, { language, level, difficulty, responseType })
+      const generated = await generateQcm(file, numberOfQuestions, { language, level, difficulty, subject, responseType })
       if (!generated.length) throw new Error("L’IA n’a renvoyé aucune question.")
       setQuestions(generated.map((question, index) => toTeacherQuestion(question, index, responseType)))
     } catch (generationError) {
@@ -132,7 +136,7 @@ export function AiGenerator() {
     setRegeneratingId(id)
     setError('')
     try {
-      const generated = await generateQcm(file, 1, { language, level, difficulty, responseType })
+      const generated = await generateQcm(file, 1, { language, level, difficulty, subject, responseType: questions[questionIndex].type })
       if (!generated.length) throw new Error("L’IA n’a renvoyé aucune question.")
       const replacement = toTeacherQuestion(generated[0], questionIndex, questions[questionIndex].type)
       setQuestions((current) => current.map((question) => question.id === id ? replacement : question))
@@ -144,9 +148,16 @@ export function AiGenerator() {
   }
 
   function addToExam() {
+    if (loading || regeneratingId) return
+    if (questions.some(q => !q.text.trim() || q.options.some(o => !o.text.trim()) ||
+        !q.options.some(o => o.isCorrect) || (q.type === 'single' && q.options.filter(o => o.isCorrect).length !== 1))) {
+      setError('Vérifiez les énoncés, les propositions et les bonnes réponses avant l’ajout.')
+      return
+    }
     setPendingQuestions(questions.map((question) => structuredClone(question)))
     const query = new URLSearchParams({
       from: 'ai',
+      ...(searchParams.has('id') ? { id: searchParams.get('id')! } : {}),
       subject,
       language: deisSelected ? 'en' : language,
       targets: targetIds.join(','),
@@ -172,7 +183,7 @@ export function AiGenerator() {
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-soft text-accent-strong"><Sparkles className="h-5 w-5" /></span>
             <div><h2 className="text-base font-bold text-ink">Support de cours</h2><p className="text-xs text-muted">Un fichier PDF pour démarrer.</p></div>
           </div>
-          <div className="mt-5 space-y-4">
+          <fieldset disabled={loading || !!regeneratingId} className="mt-5 min-w-0 space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="ai-pdf" className="block text-sm font-medium text-ink">Document de cours (PDF)</label>
               <div className="relative flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-canvas px-4 py-5 text-center transition hover:border-primary-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
@@ -213,8 +224,8 @@ export function AiGenerator() {
             <Button className="w-full" disabled={loading} icon={loading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} onClick={generate}>
               {loading ? 'Génération par Gemini…' : 'Générer le QCM'}
             </Button>
-            {loading && <p className="text-center text-xs text-muted">L’analyse du PDF peut prendre quelques instants.</p>}
-          </div>
+            {loading && <p className="text-center text-xs text-muted">Analyse en cours. Gardez cette page ouverte jusqu’à l’affichage des questions.</p>}
+          </fieldset>
         </Card>
 
         <div className="space-y-4">
@@ -223,7 +234,7 @@ export function AiGenerator() {
               <h2 className="text-lg font-bold text-ink">Aperçu des questions</h2>
               <p className="mt-1 text-sm text-muted">{questions.length ? `${questions.length} question${questions.length > 1 ? 's' : ''} générée${questions.length > 1 ? 's' : ''} depuis ${file?.name ?? 'le PDF'}` : 'Les questions générées depuis le PDF apparaîtront ici.'}</p>
             </div>
-            {questions.length > 0 && <Button variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={addToExam}>Ajouter à l’examen <ArrowRight className="h-4 w-4" /></Button>}
+            {questions.length > 0 && <Button variant="secondary" icon={<Plus className="h-4 w-4" />} disabled={loading || !!regeneratingId} onClick={addToExam}>Ajouter à l’examen <ArrowRight className="h-4 w-4" /></Button>}
           </div>
           {loading && questions.length === 0 && (
             <div className="space-y-3" aria-label="Chargement des questions générées" aria-busy="true">
@@ -234,7 +245,7 @@ export function AiGenerator() {
           {questions.length === 0 ? (
             loading ? null : <EmptyState icon={FileUp} title="Importez un PDF pour commencer" description="Gemini analysera le document et proposera des questions que vous pourrez corriger avant de créer l’examen." />
           ) : questions.map((question, index) => (
-            <m.div key={question.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: index * 0.04 }}>
+            <m.div inert={loading || !!regeneratingId} key={question.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: index * 0.04 }}>
             <Card padding="md">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-xs font-bold text-primary">{index + 1}</span>

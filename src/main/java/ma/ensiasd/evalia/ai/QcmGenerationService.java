@@ -18,7 +18,7 @@ public class QcmGenerationService {
     @Inject TextExtractor extractor;
     @Inject AiClient aiClient;
 
-    public List<GeneratedQuestion> generate(String filename, InputStream in, int nb) throws IOException {
+    public List<GeneratedQuestion> generate(String filename, InputStream in, int nb, String language, String level, String difficulty, String subject, boolean multiple) throws IOException {
         String text = extractor.extract(filename, in);
         if (text.isBlank()) {
             throw new BadRequestException("Aucun texte trouvé dans le fichier (PDF scanné ?)");
@@ -26,6 +26,7 @@ public class QcmGenerationService {
         if (text.length() > MAX_CHARS) {
             text = text.substring(0, MAX_CHARS);
         }
-        return aiClient.generateQcm(text, nb);
+        if (!subject.isBlank()) text = "Matière étudiée — " + subject.trim() + "\n" + text;
+        return aiClient.generateQcm(text, nb, language, level, difficulty, multiple);
     }
 }

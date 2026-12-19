@@ -38,3 +38,18 @@ build/
 ### Mac OS ###
 .DS_Store
 .env
+
+# Secrets et artefacts locaux
+.env.*
+*.env
+*.secret
+*.pem
+*.key
+*.p12
+*.jks
+*.dump
+*.backup
+*.war
+*.log
+node_modules/
+.idea/

@@ -11,13 +11,9 @@ import { formatDate } from './utils'
 
 export function Dashboard() {
   const navigate = useNavigate()
-  const { exams, students, results } = useTeacherData()
-  const graded = results.filter((result) => result.score !== null)
-  const average = graded.length
-    ? (graded.reduce((total, result) => total + (result.score ?? 0), 0) / graded.length).toFixed(1)
-    : '—'
-  const recentExams = [...exams].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4)
-  const activeExams = exams.filter((exam) => exam.status === 'published').length
+  const { exams, statistics } = useTeacherData()
+  const average = statistics?.average ?? '—'
+  const recentExams = exams.slice(0, 4)
 
   return (
     <>
@@ -28,10 +24,10 @@ export function Dashboard() {
       />
 
       <section aria-label="Indicateurs clés" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Examens créés" value={exams.length} detail="Dans votre espace" icon={ClipboardList} />
-        <StatCard label="Étudiants" value={students.length} detail="Inscrits aux évaluations" icon={UsersRound} tone="info" />
+        <StatCard label="Examens créés" value={statistics?.exams ?? '—'} detail="Dans votre espace" icon={ClipboardList} />
+        <StatCard label="Étudiants" value={statistics?.students ?? '—'} detail="Ayant rendu une copie" icon={UsersRound} tone="info" />
         <StatCard label="Moyenne générale" value={average === '—' ? average : `${average}/20`} detail="Sur les copies corrigées" icon={Activity} tone="success" />
-        <StatCard label="Examens en cours" value={activeExams} detail="Publiés et accessibles" icon={CalendarDays} tone="accent" />
+        <StatCard label="Examens en cours" value={statistics?.active ?? '—'} detail="Publiés et accessibles" icon={CalendarDays} tone="accent" />
       </section>
 
       <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,0.8fr)]">
@@ -89,8 +85,8 @@ export function Dashboard() {
             </Link>
           </div>
           <div className="mt-5 rounded-lg bg-canvas p-3 text-xs leading-5 text-muted">
-            <div className="flex items-center gap-2 font-semibold text-ink"><Sparkles className="h-4 w-4 text-accent-strong" /> Espace de démonstration</div>
-            Les chiffres affichés utilisent des données de démonstration.
+            <div className="flex items-center gap-2 font-semibold text-ink"><Sparkles className="h-4 w-4 text-accent-strong" /> Activité des étudiants</div>
+            {statistics?.copies ?? '—'} copie(s) enregistrée(s), archives comprises.
           </div>
         </Card>
       </div>

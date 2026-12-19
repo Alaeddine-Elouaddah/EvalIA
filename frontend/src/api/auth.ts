@@ -30,6 +30,16 @@ export function saveAuthSession(auth: AuthResponse): void {
   )
 }
 
+export function onSessionChange(refresh: () => void) {
+  const listener = (event: StorageEvent) => {
+    if (event.storageArea === localStorage && (event.key === null || event.key === USER_KEY || event.key === TOKEN_KEY)) {
+      refresh()
+    }
+  }
+  window.addEventListener('storage', listener)
+  return () => window.removeEventListener('storage', listener)
+}
+
 export function clearAuthSession(): void {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
@@ -78,6 +88,12 @@ export async function registerUser(
   email: string,
   password: string
 ): Promise<AuthResponse> {
+  if (!name.trim() || name.trim().length > 100 || email.length > 150 ||
+      !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email.trim()) || email.includes('..')) {
+    throw new Error('Nom ou adresse e-mail invalide.')
+  }
+  if (!password.trim() || password.length < 6 || new TextEncoder().encode(password).length > 72)
+    throw new Error('Mot de passe requis entre 6 caractères et 72 octets.')
   const res = await fetch('/evalia/api/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

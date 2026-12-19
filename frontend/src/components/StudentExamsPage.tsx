@@ -1,3 +1,5 @@
+import { useProgress } from '../utils/useProgress'
+import { useExamTimer } from '../utils/useExamTimer'
 import React, { useEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -62,7 +64,7 @@ export const StudentExamsPage: React.FC = () => {
     try {
       const exam = await fetchStudentExam(examId)
       setActiveExam(exam)
-      setAnswers(exam.questions.map(() => []))
+      setAnswers(exam.savedAnswers ? JSON.parse(exam.savedAnswers) : exam.questions.map(() => []))
       setResult(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible d'ouvrir l'examen")
@@ -90,7 +92,7 @@ export const StudentExamsPage: React.FC = () => {
     setError(null)
     setSubmitting(true)
     try {
-      const attempt = await submitExamAttempt(activeExam.id, answers)
+      const attempt = await submitExamAttempt(activeExam.id, answers, activeExam.sessionId)
       setResult(attempt)
       setAttempts((current) => [attempt, ...current])
     } catch (err) {
@@ -107,6 +109,8 @@ export const StudentExamsPage: React.FC = () => {
     setError(null)
   }
 
+  const { expired, label } = useExamTimer(result ? null : activeExam)
+  const progress = useProgress(result ? null : activeExam, answers, expired)
   if (activeExam && result) {
     return (
       <section className="mx-auto max-w-3xl py-8">
@@ -116,12 +120,12 @@ export const StudentExamsPage: React.FC = () => {
           </div>
           <p className="mt-6 text-sm font-semibold uppercase tracking-[0.16em] text-indigo-600">Résultat enregistré</p>
           <h1 className="mt-2 text-3xl font-bold text-slate-900">{activeExam.title}</h1>
-          <p className="mt-6 text-5xl font-extrabold tracking-tight text-slate-900">
+          {result.score != null ? <><p className="mt-6 text-5xl font-extrabold tracking-tight text-slate-900">
             {result.score.toLocaleString('fr-FR')}%
           </p>
           <p className="mt-2 text-slate-600">
             {result.correctCount} bonne(s) réponse(s) sur {result.totalQuestions}
-          </p>
+          </p></> : <p>Note non publiée</p>}
           <p className="mt-2 text-sm text-slate-500">Votre note et cette tentative sont conservées.</p>
           <button
             type="button"
@@ -150,6 +154,7 @@ export const StudentExamsPage: React.FC = () => {
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <p className="text-sm font-semibold uppercase tracking-wider text-indigo-600">Examen</p>
           <h1 className="mt-1 text-2xl font-bold text-slate-900">{activeExam.title}</h1>
+          <strong role="timer">{label}</strong>
           {activeExam.description && <p className="mt-2 text-sm leading-6 text-slate-600">{activeExam.description}</p>}
           <p className="mt-3 text-xs text-slate-500">
             {activeExam.questions.length} question(s) · Toutes les questions sont obligatoires.
@@ -162,6 +167,7 @@ export const StudentExamsPage: React.FC = () => {
           </div>
         )}
 
+        <p role="status">{progress}</p>
         {activeExam.questions.map((question, questionIndex) => {
           const isMultiple = question.questionType === 'MULTIPLE'
           return (
@@ -182,6 +188,7 @@ export const StudentExamsPage: React.FC = () => {
                     <button
                       type="button"
                       key={option.id ?? optionIndex}
+                      disabled={expired || submitting}
                       aria-pressed={selected}
                       onClick={() => chooseAnswer(questionIndex, optionIndex, isMultiple)}
                       className={`flex w-full items-center justify-between gap-3 rounded-xl border p-4 text-left text-sm transition ${
@@ -204,11 +211,11 @@ export const StudentExamsPage: React.FC = () => {
           <button
             type="button"
             onClick={finishExam}
-            disabled={submitting}
+            disabled={submitting || expired}
             className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            {submitting ? 'Envoi des réponses…' : 'Terminer et voir ma note'}
+            {submitting ? 'Envoi des réponses…' : 'Terminer et envoyer'}
           </button>
         </div>
       </section>
@@ -251,7 +258,7 @@ export const StudentExamsPage: React.FC = () => {
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
                     <BookOpenCheck className="h-5 w-5" />
                   </div>
-                  {latestAttempt && (
+                  {latestAttempt?.score != null && (
                     <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
                       Dernière note : {latestAttempt.score.toLocaleString('fr-FR')}%
                     </span>
@@ -298,10 +305,10 @@ export const StudentExamsPage: React.FC = () => {
                 <div>
                   <p className="text-sm font-semibold text-slate-900">{attempt.examTitle}</p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {attempt.correctCount}/{attempt.totalQuestions} réponses correctes · {formatDate(attempt.submittedAt)}
+                    {attempt.correctCount != null && `${attempt.correctCount}/${attempt.totalQuestions} réponses correctes · `} {formatDate(attempt.submittedAt)}
                   </p>
                 </div>
-                <span className="text-lg font-bold text-indigo-700">{attempt.score.toLocaleString('fr-FR')}%</span>
+                <span className="text-lg font-bold text-indigo-700">{attempt.score == null ? 'Note non publiée' : attempt.score.toLocaleString('fr-FR') + '%'}</span>
               </div>
             ))}
           </div>

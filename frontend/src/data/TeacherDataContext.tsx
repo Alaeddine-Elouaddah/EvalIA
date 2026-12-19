@@ -1,36 +1,13 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Loader2, ShieldAlert } from 'lucide-react'
 import { clearAuthSession } from '../api/auth'
 import { Button } from '../components/ui/Button'
 import type { UserRole } from '../types'
-import type { BankQuestion, MockResult, MockStudent, TeacherExam, TeacherQuestion } from '../types/teacher'
+import type { BankQuestion, TeacherResult, TeacherStudent, TeacherQuestion } from '../types/teacher'
 import { TeacherDataContext } from './teacherContext'
 import type { TeacherDataContextValue } from './teacherContext'
-import { mockExams, mockQuestionBank, mockResults, mockStudents } from './mock.js'
+import { fetchStatistics, type Statistics, fetchTeacherGrades, fetchTeacherStudents } from '../api/exam'
 import { useTeacherExamStore } from './useTeacherExamStore'
-
-/**
- * Clé historique du mode démonstration.
- *
- * Elle n'est plus écrite par l'espace enseignant (les examens sont désormais
- * persistés en PostgreSQL). Elle reste lue uniquement pour que `JoinExam`,
- * encore branché sur les données de démonstration jusqu'au Lot 7, conserve
- * exactement les examens qu'il affichait auparavant.
- */
-const EXAMS_STORAGE_KEY = 'evalia_demo_teacher_exams'
-
-function getInitialMockExams(): TeacherExam[] {
-  const saved = localStorage.getItem(EXAMS_STORAGE_KEY)
-  if (!saved) return structuredClone(mockExams)
-  try {
-    const parsed: unknown = JSON.parse(saved)
-    if (Array.isArray(parsed)) return parsed as TeacherExam[]
-    console.error('Les examens de démonstration enregistrés sont invalides.')
-  } catch (error) {
-    console.error('Impossible de lire les examens de démonstration enregistrés.', error)
-  }
-  return structuredClone(mockExams)
-}
 
 function teacherOnly(): never {
   throw new Error('Cette action est réservée aux enseignants connectés.')
@@ -44,10 +21,11 @@ interface TeacherDataProviderProps {
 export function TeacherDataProvider({ role = null, children }: TeacherDataProviderProps) {
   const isTeacher = role === 'TEACHER'
   const examStore = useTeacherExamStore(isTeacher)
-  const [mockTeacherExams] = useState<TeacherExam[]>(() => getInitialMockExams())
-  const [students] = useState<MockStudent[]>(() => structuredClone(mockStudents))
-  const [results, setResults] = useState<MockResult[]>(() => structuredClone(mockResults))
-  const [questionBank] = useState<BankQuestion[]>(() => structuredClone(mockQuestionBank))
+  const [students, setStudents] = useState<TeacherStudent[]>([])
+  const [results, setResults] = useState<TeacherResult[]>([])
+  const [statistics, setStatistics] = useState<Statistics | null>(null)
+  const [reportReady, setReportReady] = useState(false)
+  const [reportError, setReportError] = useState('')
   const [pendingQuestions, setPendingQuestions] = useState<TeacherQuestion[]>([])
 
   const {
@@ -63,8 +41,52 @@ export function TeacherDataProvider({ role = null, children }: TeacherDataProvid
     setAccessEnabled,
   } = examStore
 
+  useEffect(() => {
+    if (!isTeacher) return
+    let disposed = false
+    let busy = false
+    async function refresh() {
+      if (busy) return
+      busy = true
+      try {
+        const [grades, roster, stats] = await Promise.all([fetchTeacherGrades(), fetchTeacherStudents(), fetchStatistics()])
+        if (disposed) return
+        setStatistics(stats)
+        const ids = new Map(roster.map(s => [s.email, String(s.id)]))
+        setStudents(roster.map(s => ({ id: String(s.id), name: s.name, email: s.email, group: 'Non renseigné' })))
+        setResults(grades.map(g => ({
+          id: String(g.id), studentId: ids.get(g.studentEmail) ?? g.studentEmail,
+          studentName: g.studentName, studentEmail: g.studentEmail, examId: String(g.examId),
+          examTitle: g.examTitle, status: 'graded', submittedAt: g.submittedAt,
+          score: g.score == null ? null : Math.round(g.score * 100) / 500,
+        })))
+        setReportError('')
+      } catch (err) {
+        if (!disposed) setStatistics(null)
+        if (!disposed) setReportError(err instanceof Error ? err.message : 'Suivi indisponible')
+      } finally {
+        if (!disposed) setReportReady(true)
+        busy = false
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 30000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [isTeacher, teacherExams])
+
+  const questionBank = useMemo<BankQuestion[]>(() => teacherExams.flatMap(exam =>
+    exam.questions.map(q => ({
+      ...q, subject: exam.subject || 'Sans matière', level: exam.title, updatedAt: exam.date,
+    }))), [teacherExams])
+
   const value = useMemo<TeacherDataContextValue>(() => ({
-    exams: isTeacher ? teacherExams : mockTeacherExams,
+    exams: teacherExams,
+    statistics,
     students,
     results,
     questionBank,
@@ -75,14 +97,11 @@ export function TeacherDataProvider({ role = null, children }: TeacherDataProvid
     duplicateExam: isTeacher ? duplicateExam : teacherOnly,
     regenerateExamCode: isTeacher ? regenerateExamCode : teacherOnly,
     setAccessEnabled: isTeacher ? setAccessEnabled : teacherOnly,
-    addResults(newResults) {
-      setResults((current) => [...newResults, ...current])
-    },
     setPendingQuestions,
   }), [
     isTeacher,
     teacherExams,
-    mockTeacherExams,
+    statistics,
     students,
     results,
     questionBank,
@@ -95,7 +114,7 @@ export function TeacherDataProvider({ role = null, children }: TeacherDataProvid
     setAccessEnabled,
   ])
 
-  if (isTeacher && loading) {
+  if (isTeacher && (loading || (!reportReady && !error))) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-sky-50 via-white to-blue-50 px-4">
         <div className="flex flex-col items-center gap-3 text-center" role="status" aria-live="polite">
@@ -130,5 +149,5 @@ export function TeacherDataProvider({ role = null, children }: TeacherDataProvid
     )
   }
 
-  return <TeacherDataContext.Provider value={value}>{children}</TeacherDataContext.Provider>
+  return <TeacherDataContext.Provider value={value}>{reportError && <p role="alert" className="p-3 text-center text-danger">Suivi indisponible · {reportError}</p>}{children}</TeacherDataContext.Provider>
 }

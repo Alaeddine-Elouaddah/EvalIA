@@ -1,3 +1,5 @@
+import { ShareExam } from './ExamTools'
+import { getStoredUser } from '../../api/auth'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { m, useReducedMotion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
@@ -8,7 +10,7 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
-  Clipboard,
+
   Clock3,
   Copy,
   FileText,
@@ -28,11 +30,19 @@ import { Stepper } from '../../components/ui/Stepper'
 import { PageHeader, SelectField } from './shared'
 import { formatDate } from './utils'
 
-const DRAFT_STORAGE_KEY = 'evalia_teacher_exam_draft'
+function draftKey(id?: string) { return 'evalia_teacher_exam_draft:' + getStoredUser()?.id + ':' + (id || 'new') }
 const STEPS = ['Informations', 'Mode', 'Questions', 'Récapitulatif']
 const letters = 'ABCDEF'
 
+interface Advanced {
+  maxAttempts?: number
+  autoSubmit?: boolean
+  shuffleOptions?: boolean
+  closesAt?: string
+  publishAt?: string
+}
 interface ExamDraft {
+  advanced?: Advanced
   title: string
   subject: string
   durationMinutes: number
@@ -66,10 +76,10 @@ function createQuestion(index = 1): TeacherQuestion {
   }
 }
 
-function readDraft(): ExamDraft | null {
-  const raw = localStorage.getItem(DRAFT_STORAGE_KEY)
-  if (!raw) return null
+function readDraft(key: string): ExamDraft | null {
   try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
     const value: unknown = JSON.parse(raw)
     if (typeof value === 'object' && value !== null && 'questions' in value && Array.isArray(value.questions)) {
       return value as ExamDraft
@@ -94,32 +104,42 @@ export function CreateExam() {
   const examId = searchParams.get('id')
   const existing = examId ? exams.find((exam) => exam.id === examId) : undefined
   const fromAi = searchParams.get('from') === 'ai'
+  const importing = fromAi && pendingQuestions.length > 0
   const requestedTargets = readSelectedTargets(searchParams.get('targets'))
   const requestedSubject = searchParams.get('subject') ?? ''
   const requestedLanguage = searchParams.get('language') === 'en' ? 'en' : 'fr'
-  const [restoredDraft] = useState<ExamDraft | null>(() => existing ? null : readDraft())
-  const initialTargets = existing?.targets ?? restoredDraft?.targets ?? requestedTargets
+  const storageKey = draftKey(existing?.id)
+  const [restoredDraft] = useState<ExamDraft | null>(() => readDraft(storageKey))
+  const initialTargets = restoredDraft?.targets ?? existing?.targets ?? requestedTargets
   const initialHasDeis = initialTargets.includes(ENGLISH_PROGRAM_ID)
-  const [step, setStep] = useState(existing ? 0 : pendingQuestions.length ? 2 : restoredDraft?.step ?? 0)
-  const [title, setTitle] = useState(existing?.title ?? restoredDraft?.title ?? '')
-  const [subject, setSubject] = useState(existing?.subject ?? restoredDraft?.subject ?? requestedSubject)
-  const [duration, setDuration] = useState(String(existing?.durationMinutes ?? restoredDraft?.durationMinutes ?? 30))
-  const [date, setDate] = useState(existing?.date ?? restoredDraft?.date ?? '')
-  const [openTime, setOpenTime] = useState(existing?.openTime ?? restoredDraft?.openTime ?? '09:00')
+  const [step, setStep] = useState(importing ? 2 : existing ? 0 : restoredDraft?.step ?? 0)
+  const [title, setTitle] = useState(restoredDraft?.title ?? existing?.title ?? '')
+  const [subject, setSubject] = useState(importing && requestedSubject.trim() ? requestedSubject : restoredDraft?.subject ?? existing?.subject ?? requestedSubject)
+  const [duration, setDuration] = useState(String(restoredDraft?.durationMinutes ?? existing?.durationMinutes ?? 30))
+  const [date, setDate] = useState(restoredDraft?.date ?? existing?.date ?? '')
+  const [openTime, setOpenTime] = useState(restoredDraft?.openTime ?? existing?.openTime ?? '09:00')
   const [targets, setTargets] = useState<string[]>(initialTargets)
   const [language, setLanguage] = useState<ExamLanguage>(
-    initialHasDeis ? 'en' : existing?.language ?? restoredDraft?.language ?? requestedLanguage
+    initialHasDeis ? 'en' : importing ? requestedLanguage : restoredDraft?.language ?? existing?.language ?? requestedLanguage
   )
-  const [mode, setMode] = useState<'manual' | 'ai'>(existing?.mode ?? restoredDraft?.mode ?? (fromAi ? 'ai' : 'manual'))
-  const [questions, setQuestions] = useState<TeacherQuestion[]>(() =>
-    existing?.questions ?? (pendingQuestions.length
-      ? pendingQuestions.map((question) => structuredClone(question))
-      : restoredDraft?.questions ?? [])
-  )
-  const [revealResults, setRevealResults] = useState(existing?.revealResults ?? restoredDraft?.revealResults ?? true)
-  const [randomizeQuestions, setRandomizeQuestions] = useState(existing?.randomizeQuestions ?? restoredDraft?.randomizeQuestions ?? false)
-  const [accessMode, setAccessMode] = useState<'code' | 'direct'>(existing?.accessMode ?? restoredDraft?.accessMode ?? 'code')
+  const [mode, setMode] = useState<'manual' | 'ai'>(importing ? 'ai' : restoredDraft?.mode ?? existing?.mode ?? 'manual')
+  const [questions, setQuestions] = useState<TeacherQuestion[]>(() => {
+    const saved = restoredDraft?.questions ?? existing?.questions ?? []
+    if ((existing && !importing) || !pendingQuestions.length) return saved
+    const ids = new Set(saved.map(q => q.id))
+    return [...saved, ...pendingQuestions.filter(q => !ids.has(q.id)).map(q => structuredClone(q))]
+  })
+  const [advanced, setAdvanced] = useState<Advanced>(restoredDraft?.advanced ?? {
+    maxAttempts: existing?.maxAttempts, closesAt: existing?.closesAt, publishAt: existing?.publishAt,
+    autoSubmit: existing?.autoSubmit, shuffleOptions: existing?.shuffleOptions,
+  })
+  const [revealResults, setRevealResults] = useState(restoredDraft?.revealResults ?? existing?.revealResults ?? true)
+  const [randomizeQuestions, setRandomizeQuestions] = useState(restoredDraft?.randomizeQuestions ?? existing?.randomizeQuestions ?? false)
+  const [accessMode, setAccessMode] = useState<'code' | 'direct'>(restoredDraft?.accessMode ?? existing?.accessMode ?? 'code')
   const [error, setError] = useState('')
+  useEffect(() => {
+    if ((!existing || importing) && pendingQuestions.length) setPendingQuestions([])
+  }, [existing, importing, pendingQuestions, setPendingQuestions])
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
   const [draggedQuestion, setDraggedQuestion] = useState<string | null>(null)
@@ -146,30 +166,40 @@ export function CreateExam() {
       revealResults,
       randomizeQuestions,
       accessMode,
+      advanced,
       step,
       ...overrides,
     }
-  }, [title, subject, duration, date, openTime, targets, hasDeis, language, mode, questions, revealResults, randomizeQuestions, step])
+  }, [title, subject, duration, date, openTime, targets, hasDeis, language, mode, questions, revealResults, randomizeQuestions, accessMode, advanced, step])
 
   useEffect(() => {
     if (publishedExam) return
-    const timer = window.setTimeout(() => {
+    const save = () => {
       try {
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(makeDraft()))
+        localStorage.setItem(storageKey, JSON.stringify(makeDraft()))
         setSaved(true)
       } catch (storageError) {
+        setSaved(false)
+        setError('Le navigateur ne peut pas enregistrer le brouillon.')
         console.error('Impossible de sauvegarder automatiquement le brouillon.', storageError)
       }
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [makeDraft, publishedExam])
+    }
+    const timer = window.setTimeout(save, 250)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [makeDraft, publishedExam, storageKey])
 
   function persistDraft(overrides: Partial<ExamDraft> = {}) {
     try {
-      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(makeDraft(overrides)))
+      localStorage.setItem(storageKey, JSON.stringify(makeDraft(overrides)))
+      return true
     } catch (storageError) {
       console.error('Impossible de sauvegarder automatiquement le brouillon.', storageError)
       setError('Le brouillon ne peut pas être sauvegardé dans ce navigateur.')
+      return false
     }
   }
 
@@ -232,7 +262,7 @@ export function CreateExam() {
 
   function validateStep(): boolean {
     if (step === 0) {
-      if (!title.trim() || !subject.trim() || !date || !openTime || !Number(duration) || Number(duration) < 1 || Number(duration) > 300) {
+      if (!title.trim() || !subject.trim() || !date || !openTime || !Number.isInteger(Number(duration)) || Number(duration) < 1 || Number(duration) > 300) {
         setError('Complète le titre, la matière, la durée et la date/heure d’ouverture.')
         return false
       }
@@ -270,8 +300,9 @@ export function CreateExam() {
 
   function openAiGenerator() {
     const nextDraft = makeDraft({ mode: 'ai', step: 2 })
-    persistDraft(nextDraft)
+    if (!persistDraft(nextDraft)) return
     const query = new URLSearchParams({
+      ...(existing ? { id: existing.id } : {}),
       subject,
       language: hasDeis ? 'en' : language,
       targets: targets.join(','),
@@ -281,7 +312,15 @@ export function CreateExam() {
 
   async function handlePublish() {
     if (step !== 3) return
-    if (!title.trim() || !subject.trim() || !date || !openTime || !Number(duration) || Number(duration) < 1 || Number(duration) > 300 || !targets.length) {
+    if (advanced.closesAt && advanced.closesAt <= date + 'T' + openTime) {
+      setError('La fermeture doit suivre l’ouverture.')
+      return
+    }
+    if (advanced.maxAttempts != null && (!Number.isInteger(advanced.maxAttempts) || advanced.maxAttempts < 1 || advanced.maxAttempts > 100)) {
+      setError('Indique un nombre entier de tentatives entre 1 et 100.')
+      return
+    }
+    if (!title.trim() || !subject.trim() || !date || !openTime || !Number.isInteger(Number(duration)) || Number(duration) < 1 || Number(duration) > 300 || !targets.length) {
       setError('Reviens à l’étape Informations et complète tous les champs obligatoires.')
       setStep(0)
       return
@@ -320,11 +359,13 @@ export function CreateExam() {
         revealResults,
         randomizeQuestions,
         accessMode,
+        ...advanced,
+        publishAt: revealResults ? advanced.publishAt : undefined,
       }
-      const result = existing?.accessCode
-        ? await saveExam({ ...draft, status: 'published', accessCode: existing.accessCode, accessEnabled: existing.accessEnabled })
+      const result = existing
+        ? await saveExam({ ...draft, status: 'published', accessCode: existing.accessCode, accessEnabled: existing.status === 'draft' || existing.accessEnabled })
         : await publishExam(draft)
-      localStorage.removeItem(DRAFT_STORAGE_KEY)
+      try { localStorage.removeItem(storageKey) } catch { /* Publication already succeeded. */ }
       setPendingQuestions([])
       setPublishedExam(result)
     } catch (publishError) {
@@ -344,6 +385,7 @@ export function CreateExam() {
   }
 
   function createAnother() {
+    setAdvanced({})
     setPublishedExam(null)
     setStep(0)
     setTitle('')
@@ -365,10 +407,9 @@ export function CreateExam() {
   }
 
   if (publishedExam) {
-    const examLink = `${window.location.origin}/student/join?code=${publishedExam.accessCode}`
     return (
       <section className="mx-auto max-w-2xl py-8">
-        <PageHeader eyebrow="Publication terminée" title="Examen publié !" description="Partage ce code avec les étudiants concernés pour qu’ils rejoignent l’examen." />
+        <PageHeader eyebrow="Publication terminée" title="Examen publié !" description={publishedExam.accessMode === 'direct' ? 'Les étudiants pourront ouvrir cet examen à la date prévue.' : 'Partage ce code avec les étudiants concernés pour qu’ils rejoignent l’examen.'} />
         <Card className="text-center">
           <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
             <m.span
@@ -383,6 +424,7 @@ export function CreateExam() {
             <span className="absolute -left-2 top-4 h-2 w-2 rounded-full bg-primary-300 motion-safe:animate-soft-float" aria-hidden="true" />
             <span className="absolute bottom-0 right-1 h-1.5 w-1.5 rounded-full bg-success motion-safe:animate-soft-float" aria-hidden="true" />
           </div>
+          {publishedExam.accessMode === 'direct' ? <p className="mt-4">Accès direct depuis la page Examens des étudiants.</p> : <>
           <p className="mt-4 text-sm font-semibold text-ink">Code d’accès</p>
           <div role="img" className="mt-3 flex justify-center gap-1.5 sm:gap-2.5" aria-label={`Code ${publishedExam.accessCode?.split('').join(' ')}`}>
             {Array.from(publishedExam.accessCode ?? '').map((character, index) => (
@@ -401,8 +443,9 @@ export function CreateExam() {
           <p className="mt-3 text-sm text-muted">Le code a été généré de façon unique. Communique-le uniquement aux étudiants concernés.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Button icon={copyMessage === 'Le code copié.' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} onClick={() => copyText(publishedExam.accessCode ?? '', 'Le code')}>Copier le code</Button>
-            <Button variant="secondary" icon={copyMessage === 'Le lien copié.' ? <Check className="h-4 w-4" /> : <Clipboard className="h-4 w-4" />} onClick={() => copyText(examLink, 'Le lien')}>Copier le lien</Button>
           </div>
+          </>}
+          <ShareExam exam={publishedExam} />
           {copyMessage && <p role="status" className="mt-3 text-xs font-medium text-muted">{copyMessage}</p>}
           <div className="mt-7 border-t border-line pt-5 text-left">
             <h2 className="text-sm font-bold text-ink">Résumé de l’examen</h2>
@@ -521,8 +564,8 @@ export function CreateExam() {
               />
               <p className="mt-2 text-xs text-muted">
                 {accessMode === 'code' 
-                  ? 'Les étudiants devront saisir le code de l\'examen pour y accéder.'
-                  : 'L\'examen apparaîtra directement dans l\'espace étudiant, sans code requis.'}
+                  ? 'Les étudiants affectés aux filières sélectionnées devront aussi saisir le code.'
+                  : 'Accès sans code réservé aux étudiants que vous avez affectés aux filières sélectionnées.'}
               </p>
             </div>
           </section>
@@ -721,9 +764,24 @@ export function CreateExam() {
               </div>
             </div>
             <div className="mt-4 space-y-3">
+              <fieldset className="grid gap-4 rounded-xl border border-line p-4 text-sm sm:grid-cols-2">
+                <legend className="px-2 font-bold">Paramètres avancés · heure du Maroc</legend>
+                <label>Tentatives maximum
+                  <input className="mt-1 w-full rounded-lg border border-line p-2" type="number" min={1} max={100} placeholder="Illimitées" value={advanced.maxAttempts ?? ''} onChange={e => setAdvanced({...advanced, maxAttempts: e.target.value ? Number(e.target.value) : undefined})} />
+                </label>
+                <label>Fermeture
+                  <input className="mt-1 w-full min-w-0 rounded-lg border border-line p-2" type="datetime-local" value={advanced.closesAt ?? ''} onChange={e => setAdvanced({...advanced, closesAt: e.target.value || undefined})} />
+                </label>
+                <label><input type="checkbox" checked={!!advanced.shuffleOptions} onChange={e => setAdvanced({...advanced, shuffleOptions:e.target.checked})} /> Mélanger les propositions</label>
+                <label><input type="checkbox" checked={!!advanced.autoSubmit} onChange={e => setAdvanced({...advanced, autoSubmit:e.target.checked})} /> Remettre automatiquement à l’expiration (réponses enregistrées)</label>
+                {revealResults && <label>Résultats visibles à partir du
+                  <input className="mt-1 w-full min-w-0 rounded-lg border border-line p-2" type="datetime-local" value={advanced.publishAt ?? ''} onChange={e => setAdvanced({...advanced, publishAt:e.target.value || undefined})} />
+                  <small>Vide pour un affichage immédiat</small>
+                </label>}
+              </fieldset>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-3">
                 <input type="checkbox" checked={revealResults} onChange={(event) => setRevealResults(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
-                <span><span className="block text-sm font-medium text-ink">Afficher les résultats après soumission</span><span className="mt-0.5 block text-xs text-muted">Les étudiants verront leur résultat après avoir terminé.</span></span>
+                <span><span className="block text-sm font-medium text-ink">Afficher les résultats après soumission</span><span className="mt-0.5 block text-xs text-muted">La date de diffusion ci-dessus s’applique.</span></span>
               </label>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-3">
                 <input type="checkbox" checked={randomizeQuestions} onChange={(event) => setRandomizeQuestions(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />

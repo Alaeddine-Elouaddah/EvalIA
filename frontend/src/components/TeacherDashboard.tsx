@@ -18,7 +18,7 @@ import {
 
 export const TeacherDashboard: React.FC = () => {
   const [exams, setExams] = useState<ExamDTO[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -42,20 +42,13 @@ export const TeacherDashboard: React.FC = () => {
   ])
 
   useEffect(() => {
-    loadExams()
+    let active = true
+    fetchMyExams()
+      .then(data => { if (active) setExams(data) })
+      .catch(err => { if (active) setError(err instanceof Error ? err.message : 'Erreur de chargement') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [])
-
-  const loadExams = async () => {
-    setLoading(true)
-    try {
-      const data = await fetchMyExams()
-      setExams(data)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de chargement')
-    } finally {
-      setLoading(false)
-    }
-  }
 
   // Question manipulation
   const addQuestion = () => {
@@ -212,7 +205,12 @@ export const TeacherDashboard: React.FC = () => {
           ],
         },
       ])
-      loadExams()
+      setLoading(true)
+      try {
+        setExams(await fetchMyExams())
+      } finally {
+        setLoading(false)
+      }
       setTimeout(() => setSuccessMsg(null), 5000)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur de création de l'examen")

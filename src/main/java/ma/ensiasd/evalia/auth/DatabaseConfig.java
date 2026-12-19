@@ -44,7 +44,7 @@ public class DatabaseConfig {
         if (user == null) user = props.getProperty("DB_USER", "postgres");
 
         password = System.getenv("DB_PASSWORD");
-        if (password == null) password = props.getProperty("DB_PASSWORD", "alae");
+        if (password == null) password = props.getProperty("DB_PASSWORD", "");
     }
 
     public static Connection getConnection() throws SQLException {
@@ -64,6 +64,14 @@ public class DatabaseConfig {
         """;
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             stmt.execute(sql);
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS teacher_programs (
+                    teacher_id BIGINT NOT NULL REFERENCES evalia_users(id) ON DELETE CASCADE,
+                    student_id BIGINT NOT NULL REFERENCES evalia_users(id) ON DELETE CASCADE,
+                    program_id VARCHAR(40) NOT NULL,
+                    PRIMARY KEY (teacher_id, student_id)
+                )
+                """);
             stmt.execute("ALTER TABLE evalia_users ADD COLUMN IF NOT EXISTS profile_photo TEXT");
             stmt.execute("""
                 CREATE TABLE IF NOT EXISTS exams (
@@ -124,6 +132,30 @@ public class DatabaseConfig {
             stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS targets TEXT[]");
             stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS reveal_results BOOLEAN DEFAULT TRUE");
             stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS randomize_questions BOOLEAN DEFAULT FALSE");
+            stmt.execute("""
+                ALTER TABLE exams ADD COLUMN IF NOT EXISTS access_mode VARCHAR(10) NOT NULL DEFAULT 'code' CHECK (access_mode IN ('code','direct'))
+                """);
+            stmt.execute("""
+                ALTER TABLE exams ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ
+                """);
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS exam_sessions (
+                    exam_id BIGINT REFERENCES exams(id) ON DELETE CASCADE,
+                    student_id BIGINT REFERENCES evalia_users(id) ON DELETE CASCADE,
+                    session_id UUID NOT NULL,
+                    deadline TIMESTAMPTZ,
+                    completed BOOLEAN NOT NULL DEFAULT FALSE,
+                    PRIMARY KEY (exam_id, student_id)
+                )
+                """);
+            stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS closes_at timestamp");
+            stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS publish_at timestamp");
+            stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS max_attempts integer");
+            stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS shuffle_options boolean NOT NULL DEFAULT FALSE");
+            stmt.execute("ALTER TABLE exams ADD COLUMN IF NOT EXISTS auto_submit boolean NOT NULL DEFAULT FALSE");
+            stmt.execute("ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS saved_answers text");
+            stmt.execute("ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS saved_correct integer DEFAULT 0");
+            stmt.execute("ALTER TABLE exam_sessions ADD COLUMN IF NOT EXISTS saved_score numeric DEFAULT 0");
             stmt.execute("ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS points NUMERIC(4,1) DEFAULT 1");
             stmt.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_exams_access_code

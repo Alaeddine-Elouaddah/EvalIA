@@ -1,3 +1,5 @@
+import { ExamImport, ExamFiles } from './ExamTools'
+import { usePageSearch } from '../../utils/usePageSearch'
 import { useMemo, useState } from 'react'
 import { m } from 'framer-motion'
 import { ArrowDownUp, Clock3, Copy, Eye, KeyRound, Pencil, Plus, Search, ShieldOff, Trash2 } from 'lucide-react'
@@ -33,7 +35,7 @@ function getTargetLabels(exam: TeacherExam) {
 export function Exams() {
   const { exams, deleteExam, duplicateExam, regenerateExamCode, setAccessEnabled } = useTeacherData()
   const navigate = useNavigate()
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = usePageSearch()
   const [filter, setFilter] = useState<Filter>('all')
   const [programFilter, setProgramFilter] = useState('all')
   const [selected, setSelected] = useState<TeacherExam | null>(null)
@@ -93,7 +95,7 @@ export function Exams() {
   async function confirmDelete() {
     if (!deleteTarget) return
     const target = deleteTarget
-    const success = await runAction('delete', () => deleteExam(target.id), "Impossible de supprimer l'examen.")
+    const success = await runAction('delete', () => deleteExam(target.id), "Impossible d’archiver l'examen.")
     if (success) setDeleteTarget(null)
   }
 
@@ -117,6 +119,7 @@ export function Exams() {
         action={<Button icon={<Plus className="h-4 w-4" />} onClick={() => navigate('/teacher/exams/create')}>Créer un examen</Button>}
       />
 
+      <ExamImport />
       <Card>
         <div className="grid gap-3 md:grid-cols-[minmax(220px,1fr)_minmax(190px,0.65fr)]">
           <Input label="Rechercher un examen" placeholder="Titre, matière ou filière…" value={search} onChange={(event) => setSearch(event.target.value)} leadingIcon={<Search className="h-4 w-4" />} />
@@ -193,7 +196,7 @@ export function Exams() {
                     <td className="px-3 py-4 text-sm text-muted">{formatDate(exam.date)}{exam.openTime ? <span className="block text-xs">à {exam.openTime}</span> : null}</td>
                     <td className="px-3 py-4"><Badge status={exam.status} /></td>
                     <td className="px-3 py-4">
-                      {exam.accessCode ? (
+                      {exam.accessMode === 'direct' ? <span>Direct{!exam.accessEnabled && ' · Désactivé'}</span> : exam.accessCode ? (
                         <div className="flex items-center gap-1.5">
                           <span className={`font-mono text-xs font-bold tracking-wider ${exam.accessEnabled ? 'text-ink' : 'text-muted line-through'}`}>{exam.accessCode}</span>
                           <button type="button" onClick={() => copyCode(exam.accessCode!)} aria-label={`Copier le code ${exam.accessCode}`} title="Copier le code" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-primary-50 hover:text-primary"><Copy className="h-4 w-4" /></button>
@@ -207,13 +210,13 @@ export function Exams() {
                         <button type="button" onClick={() => setSelected(exam)} aria-label={`Voir ${exam.title}`} title="Voir" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-primary-50 hover:text-primary"><Eye className="h-4 w-4" /></button>
                         <button type="button" onClick={() => editExam(exam)} aria-label={`Modifier ${exam.title}`} title="Modifier" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-primary-50 hover:text-primary"><Pencil className="h-4 w-4" /></button>
                         <button type="button" disabled={isBusy} onClick={() => void duplicate(exam)} aria-label={`Dupliquer ${exam.title}`} title="Dupliquer" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-primary-50 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"><Copy className="h-4 w-4" /></button>
-                        {exam.accessCode && exam.status === 'published' && (
+                        {exam.status === 'published' && (
                           <>
-                            <button type="button" disabled={isBusy} onClick={() => { setCodeTarget(exam); setActionError('') }} aria-label={`Régénérer le code de ${exam.title}`} title="Régénérer le code" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-accent-soft hover:text-accent-strong disabled:cursor-not-allowed disabled:opacity-40"><KeyRound className="h-4 w-4" /></button>
+                            {exam.accessMode !== 'direct' && <button type="button" disabled={isBusy} onClick={() => { setCodeTarget(exam); setActionError('') }} aria-label={`Régénérer le code de ${exam.title}`} title="Régénérer le code" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-accent-soft hover:text-accent-strong disabled:cursor-not-allowed disabled:opacity-40"><KeyRound className="h-4 w-4" /></button>}
                             <button type="button" disabled={isBusy} onClick={() => { if (exam.accessEnabled) { setAccessTarget(exam); setActionError('') } else { void updateAccess(exam, true) } }} aria-label={exam.accessEnabled ? `Désactiver l’accès à ${exam.title}` : `Réactiver l’accès à ${exam.title}`} title={exam.accessEnabled ? 'Désactiver l’accès' : 'Réactiver l’accès'} className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"><ShieldOff className="h-4 w-4" /></button>
                           </>
                         )}
-                        <button type="button" disabled={isBusy} onClick={() => { setDeleteTarget(exam); setActionError('') }} aria-label={`Supprimer ${exam.title}`} title="Supprimer" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-4 w-4" /></button>
+                        <button type="button" disabled={isBusy} onClick={() => { setDeleteTarget(exam); setActionError('') }} aria-label={`Archiver ${exam.title}`} title="Archiver" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-muted transition hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-4 w-4" /></button>
                       </div>
                     </td>
                   </m.tr>
@@ -229,6 +232,7 @@ export function Exams() {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-3"><Badge status={selected.status} /><span className="text-sm text-muted">{selected.durationMinutes} min · {selected.participants} participants · {selected.language === 'en' ? 'English' : 'Français'}</span></div>
             <div className="flex flex-wrap gap-1">{getTargetLabels(selected).map((label) => <Badge key={label} status="info">{label}</Badge>)}</div>
+            <ExamFiles exam={selected} />
             <h3 className="text-sm font-bold text-ink">Questions ({selected.questions.length})</h3>
             <ol className="list-decimal space-y-3 pl-5 text-sm text-muted">{selected.questions.map((question) => <li key={question.id} className="pl-1 leading-6">{question.text}</li>)}</ol>
           </div>
@@ -239,11 +243,11 @@ export function Exams() {
         <p className="text-sm text-muted">Un nouveau code unique sera créé pour « {codeTarget?.title} ».</p>
       </Modal>
 
-      <Modal open={Boolean(accessTarget)} onClose={() => setAccessTarget(null)} title="Désactiver l’accès ?" description="Les étudiants ne pourront plus rejoindre cet examen avec son code." footer={<><Button variant="secondary" disabled={isBusy} onClick={() => setAccessTarget(null)}>Annuler</Button><Button variant="danger" loading={pendingAction === 'access'} disabled={isBusy} onClick={() => { if (accessTarget) void updateAccess(accessTarget, false) }}>Désactiver l’accès</Button></>}>
+      <Modal open={Boolean(accessTarget)} onClose={() => setAccessTarget(null)} title="Désactiver l’accès ?" description="Les étudiants ne pourront plus ouvrir ni remettre cet examen." footer={<><Button variant="secondary" disabled={isBusy} onClick={() => setAccessTarget(null)}>Annuler</Button><Button variant="danger" loading={pendingAction === 'access'} disabled={isBusy} onClick={() => { if (accessTarget) void updateAccess(accessTarget, false) }}>Désactiver l’accès</Button></>}>
         <p className="text-sm text-muted">Tu pourras réactiver l’accès plus tard.</p>
       </Modal>
 
-      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Supprimer cet examen ?" description="Cette action supprimera définitivement cet examen, ses questions et les tentatives associées." footer={<><Button variant="secondary" disabled={isBusy} onClick={() => setDeleteTarget(null)}>Annuler</Button><Button variant="danger" icon={<Trash2 className="h-4 w-4" />} loading={pendingAction === 'delete'} disabled={isBusy} onClick={() => void confirmDelete()}>Supprimer</Button></>}>
+      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Archiver cet examen ?" description="L’examen ne sera plus accessible. Les résultats seront conservés." footer={<><Button variant="secondary" disabled={isBusy} onClick={() => setDeleteTarget(null)}>Annuler</Button><Button variant="danger" icon={<Trash2 className="h-4 w-4" />} loading={pendingAction === 'delete'} disabled={isBusy} onClick={() => void confirmDelete()}>Archiver</Button></>}>
         <p className="text-sm text-muted">{deleteTarget?.title}</p>
       </Modal>
     </>

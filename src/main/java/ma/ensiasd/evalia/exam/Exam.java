@@ -4,6 +4,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class Exam {
+    private String savedAnswers;
+    public String getSavedAnswers() { return savedAnswers; }
+    public void setSavedAnswers(String value) { savedAnswers = value; }
+
+    private String closesAt;
+    public String getClosesAt() { return closesAt; }
+    public void setClosesAt(String value) { closesAt = value; }
+    private String publishAt;
+    public String getPublishAt() { return publishAt; }
+    public void setPublishAt(String value) { publishAt = value; }
+    private Integer maxAttempts;
+    public Integer getMaxAttempts() { return maxAttempts; }
+    public void setMaxAttempts(Integer value) { maxAttempts = value; }
+    private boolean shuffleOptions;
+    public boolean getShuffleOptions() { return shuffleOptions; }
+    public void setShuffleOptions(boolean value) { shuffleOptions = value; }
+    private boolean autoSubmit;
+    public boolean getAutoSubmit() { return autoSubmit; }
+    public void setAutoSubmit(boolean value) { autoSubmit = value; }
     private Long id;
     private String title;
     private String description;
@@ -25,6 +44,13 @@ public class Exam {
     private Boolean revealResults;
     private Boolean randomizeQuestions;
     private int participants;           // calculé (COUNT DISTINCT student_id), lecture seule
+    private String sessionId;
+    private Long remainingSeconds;
+    public String getSessionId() { return sessionId; }
+    public void setSessionId(String value) { sessionId = value; }
+    public Long getRemainingSeconds() { return remainingSeconds; }
+    public void setRemainingSeconds(Long value) { remainingSeconds = value; }
+
     private String accessMode;          // "code" | "direct"
 
     public Exam() {}

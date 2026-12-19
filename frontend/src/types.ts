@@ -37,6 +37,7 @@ export interface GeneratedQuestion {
   question: string
   options: string[]
   correctIndex: number
+  correctIndices?: number[]
   explanation: string
 }
 
@@ -59,6 +60,9 @@ export interface ExamQuestionDTO {
 }
 
 export interface ExamDTO {
+  sessionId?: string
+  remainingSeconds?: number
+  questionCount?: number
   id?: number
   title: string
   description?: string
@@ -76,6 +80,12 @@ export interface ExamDTO {
   language?: 'fr' | 'en' | null
   mode?: 'manual' | 'ai' | null
   targets?: string[] | null
+  savedAnswers?: string
+  closesAt?: string
+  publishAt?: string
+  autoSubmit?: boolean
+  shuffleOptions?: boolean
+  maxAttempts?: number
   revealResults?: boolean | null
   randomizeQuestions?: boolean | null
   accessMode?: 'code' | 'direct' | null
@@ -98,9 +108,9 @@ export interface ExamAttemptDTO {
   examTitle: string
   studentName: string
   studentEmail: string
-  correctCount: number
+  correctCount?: number | null
   totalQuestions: number
-  score: number
+  score?: number | null
   submittedAt: string
 }
 

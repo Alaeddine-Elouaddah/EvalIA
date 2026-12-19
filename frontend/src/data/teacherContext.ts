@@ -1,11 +1,12 @@
 import { createContext } from 'react'
-import type { BankQuestion, MockResult, MockStudent, TeacherExam, TeacherQuestion } from '../types/teacher'
+import type { BankQuestion, TeacherResult, TeacherStudent, TeacherExam, TeacherQuestion } from '../types/teacher'
 import type { TeacherExamDraft, TeacherExamInput } from './examAdapter'
 
 export interface TeacherDataContextValue {
+  statistics: import('../api/exam').Statistics | null
   exams: TeacherExam[]
-  students: MockStudent[]
-  results: MockResult[]
+  students: TeacherStudent[]
+  results: TeacherResult[]
   questionBank: BankQuestion[]
   pendingQuestions: TeacherQuestion[]
   saveExam: (exam: TeacherExamInput) => Promise<TeacherExam>
@@ -14,7 +15,6 @@ export interface TeacherDataContextValue {
   duplicateExam: (id: string) => Promise<void>
   regenerateExamCode: (id: string) => Promise<string>
   setAccessEnabled: (id: string, enabled: boolean) => Promise<void>
-  addResults: (results: MockResult[]) => void
   setPendingQuestions: (questions: TeacherQuestion[]) => void
 }
 

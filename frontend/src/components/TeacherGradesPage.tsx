@@ -39,7 +39,7 @@ export const TeacherGradesPage: React.FC = () => {
     `${grade.studentName} ${grade.studentEmail} ${grade.examTitle}`.toLocaleLowerCase().includes(search.toLocaleLowerCase())
   )
   const average = grades.length
-    ? grades.reduce((total, grade) => total + grade.score, 0) / grades.length
+    ? grades.reduce((total, grade) => total + (grade.score ?? 0), 0) / grades.length
     : 0
 
   return (
@@ -112,7 +112,7 @@ export const TeacherGradesPage: React.FC = () => {
                     <td className="px-5 py-4 font-medium text-slate-700">{grade.examTitle}</td>
                     <td className="px-5 py-4 text-slate-600">{grade.correctCount}/{grade.totalQuestions}</td>
                     <td className="px-5 py-4 font-bold text-indigo-700">
-                      {grade.score.toLocaleString('fr-FR')}%
+                      {grade.score?.toLocaleString('fr-FR')}%
                     </td>
                     <td className="px-5 py-4 text-xs text-slate-500">{formatDate(grade.submittedAt)}</td>
                   </tr>

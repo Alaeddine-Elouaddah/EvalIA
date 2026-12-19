@@ -6,9 +6,9 @@ public class ExamAttemptDTO {
     private String examTitle;
     private String studentName;
     private String studentEmail;
-    private int correctCount;
+    private Integer correctCount;
     private int totalQuestions;
-    private double score;
+    private Double score;
     private String submittedAt;
 
     public ExamAttemptDTO() {}
@@ -34,6 +34,12 @@ public class ExamAttemptDTO {
         this.submittedAt = submittedAt;
     }
 
+    public ExamAttemptDTO hidden() {
+        score = null;
+        correctCount = null;
+        return this;
+    }
+
     public Long getId() {
         return id;
     }
@@ -54,7 +60,7 @@ public class ExamAttemptDTO {
         return studentEmail;
     }
 
-    public int getCorrectCount() {
+    public Integer getCorrectCount() {
         return correctCount;
     }
 
@@ -62,7 +68,7 @@ public class ExamAttemptDTO {
         return totalQuestions;
     }
 
-    public double getScore() {
+    public Double getScore() {
         return score;
     }
 

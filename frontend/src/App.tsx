@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import type { AppView, User } from './types'
-import { clearAuthSession, getStoredUser } from './api/auth'
+import { clearAuthSession, getStoredUser, getStoredToken, onSessionChange } from './api/auth'
 import { Navbar } from './components/Navbar'
 import { HomePage } from './components/HomePage'
 import { LoginPage } from './components/LoginPage'
@@ -25,9 +25,17 @@ function AppContent() {
   const [currentView, setCurrentView] = useState<AppView>(() =>
     currentUser?.role === 'STUDENT'
       ? window.location.pathname === '/student/join' ? 'student_join_exam' : 'generator'
-      : 'home'
+      : window.location.pathname === '/student/join' ? 'login' : 'home'
   )
   const navigate = useNavigate()
+
+  // A session belongs to the origin, so another tab can change it during an exam.
+  useEffect(() => onSessionChange(() => {
+    const user = getStoredToken() ? getStoredUser() : null
+    if (user?.id !== currentUser?.id || user?.role !== currentUser?.role) {
+      window.location.replace(window.location.pathname === '/student/join' ? window.location.href : '/')
+    }
+  }), [currentUser])
 
   function handleAuthSuccess(user: User) {
     setCurrentUser(user)
@@ -72,7 +80,7 @@ function AppContent() {
         case 'student_exams':
           return <StudentExamsPage />
         case 'student_join_exam':
-          return <JoinExam user={currentUser} />
+          return <JoinExam user={currentUser} onHome={() => { navigate('/'); setCurrentView('generator') }} />
         case 'profile':
           return <ProfilePage user={currentUser} onUpdated={setCurrentUser} />
         default:

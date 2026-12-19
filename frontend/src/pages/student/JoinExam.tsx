@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useExamTimer } from '../../utils/useExamTimer'
+import { useProgress } from '../../utils/useProgress'
+import { previewStudentExam } from '../../api/exam'
+import { useEffect, useState } from 'react'
 import { ArrowRight, BookOpenCheck, CheckCircle2, KeyRound, Loader2, RotateCcw } from 'lucide-react'
 import type { User } from '../../types'
-import { fetchExamByCode, submitExamAttempt } from '../../api/exam'
+import { fetchExamByCode, fetchStudentExam, submitExamAttempt } from '../../api/exam'
 import type { ExamDTO } from '../../types'
 import { getProgram } from '../../data/programs.js'
 import { Button } from '../../components/ui/Button'
@@ -9,28 +12,36 @@ import { Card } from '../../components/ui/Card'
 import { CodeInput } from '../../components/ui/CodeInput'
 
 interface JoinExamProps {
+  onHome: () => void
   user: User
 }
 
-function formatOpeningTime(opensAt?: string | null) {
-  if (!opensAt) return 'Date non renseignee'
-  const date = new Date(opensAt)
-  if (Number.isNaN(date.getTime())) return 'Date non renseignee'
-  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
-}
 
-export function JoinExam({ user: _user }: JoinExamProps) {
+export function JoinExam({ onHome }: JoinExamProps) {
   const initialCode = new URLSearchParams(window.location.search).get('code')?.toUpperCase().slice(0, 6) ?? ''
   const [code, setCode] = useState(initialCode)
   const [error, setError] = useState('')
   const [joining, setJoining] = useState(false)
   const [exam, setExam] = useState<ExamDTO | null>(null)
+  const { expired, label } = useExamTimer(exam)
   const [started, setStarted] = useState(false)
   const [answers, setAnswers] = useState<Record<number, number[]>>({})
   const [submitted, setSubmitted] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [score, setScore] = useState<{ correct: number; total: number; scoreValue: number } | null>(null)
+
+  const indexed = exam?.questions.map(q => q.options.flatMap((o,i) =>
+    q.id != null && o.id != null && answers[q.id]?.includes(o.id) ? [i] : [])) ?? []
+  const progress = useProgress(submitted ? null : exam, indexed, expired)
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get('id'))
+    if (!id || initialCode) return
+    let active = true
+    previewStudentExam(id).then(data => { if (active) setExam(data) })
+      .catch(err => { if (active) setError(err.message) })
+    return () => { active = false }
+  }, [initialCode])
 
   async function joinExam() {
     setError('')
@@ -46,21 +57,31 @@ export function JoinExam({ user: _user }: JoinExamProps) {
         setError('Cet examen est termine et n\'accepte plus de participants.')
         return
       }
-      if (found.opensAt) {
-        const opensAt = new Date(found.opensAt)
-        if (!Number.isNaN(opensAt.getTime()) && Date.now() < opensAt.getTime()) {
-          setError(`Cet examen n'est pas encore ouvert. Ouverture : ${formatOpeningTime(found.opensAt)}.`)
-          return
-        }
-      }
       setExam(found)
     } catch (err) {
       const msg = err instanceof Error ? err.message : ''
-      if (msg.toLowerCase().includes('desactive') || msg.toLowerCase().includes('forbidden') || msg.toLowerCase().includes('desactivé')) {
-        setError("L'acces a cet examen a ete desactive par le professeur.")
-      } else {
-        setError('Ce code est invalide. Verifie les caracteres et reessaie.')
-      }
+      setError(msg || 'Examen indisponible')
+    } finally {
+      setJoining(false)
+    }
+  }
+
+  async function begin() {
+    if (!exam?.id) return
+    setJoining(true)
+    setSubmitError('')
+    try {
+      const session = await fetchStudentExam(exam.id, code)
+      const saved: number[][] = JSON.parse(session.savedAnswers || '[]')
+      const previous: Record<number,number[]> = {}
+      session.questions.forEach((q,i) => {
+        if (q.id != null) previous[q.id] = (saved[i] ?? []).flatMap(k => q.options[k]?.id ?? [])
+      })
+      setAnswers(previous)
+      setExam(session)
+      setStarted(true)
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Démarrage impossible')
     } finally {
       setJoining(false)
     }
@@ -84,15 +105,9 @@ export function JoinExam({ user: _user }: JoinExamProps) {
       // Le backend attend des index de position (0, 1, 2…) par question,
       // pas des IDs d'options. On reconstitue les index à partir de la position
       // dans le tableau options de chaque question.
-      const answersArray = exam.questions.map((q) => {
-        if (q.id === undefined) return []
-        const selectedIds = answers[q.id] ?? []
-        return q.options
-          .map((opt, idx) => (opt.id !== undefined && selectedIds.includes(opt.id) ? idx : -1))
-          .filter((idx) => idx >= 0)
-      })
-      const result = await submitExamAttempt(exam.id, answersArray)
-      setScore({ correct: result.correctCount, total: result.totalQuestions, scoreValue: result.score })
+      const answersArray = indexed
+      const result = await submitExamAttempt(exam.id, answersArray, exam.sessionId)
+      if (result.score != null && result.correctCount != null) setScore({ correct: result.correctCount, total: result.totalQuestions, scoreValue: result.score })
       setSubmitted(true)
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Erreur lors de la soumission.')
@@ -112,16 +127,16 @@ export function JoinExam({ user: _user }: JoinExamProps) {
     setCode('')
   }
 
-  if (submitted && exam && score) {
+  if (submitted && exam) {
     return (
       <section className="mx-auto max-w-2xl py-10">
         <Card className="text-center">
           <CheckCircle2 className="mx-auto h-12 w-12 text-success" />
           <h1 className="mt-4 text-2xl font-bold text-ink">Examen termine</h1>
           <p className="mt-2 text-sm text-muted">{exam.title}</p>
-          <p className="mt-6 text-4xl font-extrabold text-primary">{score.scoreValue.toFixed(1)} %</p>
-          <p className="mt-1 text-sm text-muted">{score.correct} / {score.total} bonnes reponses</p>
-          <Button className="mt-6" variant="secondary" icon={<RotateCcw className="h-4 w-4" />} onClick={reset}>Revenir a l'accueil</Button>
+          {score ? <><p className="mt-6 text-4xl font-extrabold text-primary">{score.scoreValue.toFixed(1)} %</p>
+          <p className="mt-1 text-sm text-muted">{score.correct} / {score.total} bonnes réponses</p></> : <p>Copie enregistrée. Note non publiée.</p>}
+          <Button className="mt-6" variant="secondary" icon={<RotateCcw className="h-4 w-4" />} onClick={onHome}>Revenir à l’accueil</Button>
         </Card>
       </section>
     )
@@ -134,7 +149,7 @@ export function JoinExam({ user: _user }: JoinExamProps) {
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary">Examen en cours</p>
           <h1 className="mt-1 text-2xl font-bold text-ink">{exam.title}</h1>
-          <p className="mt-1 text-sm text-muted">{exam.durationMinutes} min · {exam.questions.length} questions</p>
+          <p className="mt-1 text-sm text-muted">{exam.durationMinutes} min · {exam.questions.length} questions · <strong role="timer">{label}</strong></p>
         </div>
         {exam.questions.map((question, index) => (
           <Card key={question.id ?? index}>
@@ -146,6 +161,7 @@ export function JoinExam({ user: _user }: JoinExamProps) {
                   <input
                     type={question.questionType === 'MULTIPLE' ? 'checkbox' : 'radio'}
                     name={String(question.id ?? index)}
+                    disabled={expired || submitting}
                     checked={question.id !== undefined && option.id !== undefined ? (answers[question.id] ?? []).includes(option.id) : false}
                     onChange={() => {
                       if (question.id !== undefined && option.id !== undefined) {
@@ -162,7 +178,8 @@ export function JoinExam({ user: _user }: JoinExamProps) {
         ))}
         {submitError && <p role="alert" className="rounded-lg border border-danger-line bg-danger-soft p-3 text-sm text-danger">{submitError}</p>}
         <div className="sticky bottom-3 flex justify-end rounded-xl border border-line bg-surface/95 p-3 shadow-panel">
-          <Button loading={submitting} disabled={!allAnswered || submitting} onClick={() => void submitExam()}>Terminer l'examen</Button>
+          <p role="status">{progress}</p>
+          {expired ? <Button onClick={onHome}>Revenir à l’accueil</Button> : <Button loading={submitting} disabled={expired || !allAnswered || submitting} onClick={() => void submitExam()}>Terminer l'examen</Button>}
         </div>
       </section>
     )
@@ -174,16 +191,17 @@ export function JoinExam({ user: _user }: JoinExamProps) {
       <section className="mx-auto max-w-xl py-10">
         <Card className="text-center">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-success-soft text-success"><CheckCircle2 className="h-6 w-6" /></span>
-          <p className="mt-4 text-xs font-bold uppercase tracking-[0.16em] text-success">Code verifie</p>
+          <p className="mt-4 text-xs font-bold uppercase tracking-[0.16em] text-success">{code ? 'Code verifie' : 'Accès direct'}</p>
           <h1 className="mt-2 text-2xl font-bold text-ink">{exam.title}</h1>
           <p className="mt-1 text-sm text-muted">{exam.subject}</p>
           <dl className="mt-6 grid grid-cols-2 gap-3 rounded-xl bg-canvas p-4 text-left">
             <div><dt className="text-xs text-muted">Duree</dt><dd className="mt-1 text-sm font-semibold text-ink">{exam.durationMinutes} min</dd></div>
-            <div><dt className="text-xs text-muted">Questions</dt><dd className="mt-1 text-sm font-semibold text-ink">{exam.questions.length}</dd></div>
+            <div><dt className="text-xs text-muted">Questions</dt><dd className="mt-1 text-sm font-semibold text-ink">{exam.questionCount}</dd></div>
             <div><dt className="text-xs text-muted">Langue</dt><dd className="mt-1 text-sm font-semibold text-ink">{exam.language === 'en' ? 'English' : 'Francais'}</dd></div>
             <div><dt className="text-xs text-muted">Public</dt><dd className="mt-1 text-sm font-semibold text-ink">{programLabel ?? 'Toutes filieres'}</dd></div>
           </dl>
-          <Button className="mt-6 w-full" icon={<ArrowRight className="h-4 w-4" />} onClick={() => setStarted(true)}>Commencer l'examen</Button>
+          {submitError && <p role="alert">{submitError}</p>}
+          <Button loading={joining} className="mt-6 w-full" icon={<ArrowRight className="h-4 w-4" />} onClick={begin}>Commencer l'examen</Button>
           <button type="button" onClick={reset} className="mt-3 text-xs font-medium text-muted hover:text-primary">Utiliser un autre code</button>
         </Card>
       </section>

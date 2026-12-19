@@ -130,7 +130,7 @@ export function useTeacherExamStore(enabled: boolean): TeacherExamStore {
         upsert(canonical)
       } catch {
         setExams((current) => current.map((exam) => (
-          exam.id === id ? { ...exam, accessCode: code, accessEnabled: true } : exam
+          exam.id === id ? { ...exam, accessCode: code } : exam
         )))
       }
       return code
